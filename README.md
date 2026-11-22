@@ -122,6 +122,12 @@ Linux ではコアのテストだけがパッケージに含まれます。ア�
 9. パスワードマネージャからコピーし、履歴に入らないこと（マーカーを付けないアプリのコピーは記録されます）。
 10. `~/Library/Application Support/Clipkyu/store.json` 以外にデータが書き出されていないこと。
 
+## Disclaimer / 免責
+
+Clipkyu は個人の独立したプロジェクトです。Clibor およびその作者とは、提携、承認、その他の関係はありません。Clibor はそれぞれの権利者に帰属します。
+
+Clipkyu is an independent personal project, not affiliated with, endorsed by, or connected to Clibor or its author. Clibor is the property of its respective owner.
+
 ## ライセンス
 
 MIT License。`LICENSE` を参照してください。
