@@ -143,6 +143,16 @@ public struct ClipboardStore: Equatable, Sendable {
         stagedID = nil
     }
 
+    /// Removes only the history row with this identity, preserving the queue and its stage.
+    public mutating func deleteHistoryItem(id: UUID) {
+        history.removeAll { $0.id == id }
+    }
+
+    /// Clears history without changing the queue, mode, or staged item.
+    public mutating func clearHistory() {
+        history.removeAll()
+    }
+
     public mutating func setMaxHistory(_ maxHistory: Int) {
         self.maxHistory = max(Self.minimumMaxHistory, maxHistory)
         trimHistory()

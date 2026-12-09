@@ -30,6 +30,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     var snapshotProvider: () -> Snapshot = { .empty }
     var onSelectMode: ((ClipMode) -> Void)?
     var onSelectHistory: ((UUID) -> Void)?
+    var onDeleteHistory: ((UUID) -> Void)?
+    var onClearHistory: (() -> Void)?
     var onClearQueue: (() -> Void)?
     var onSelectMaxHistory: ((Int) -> Void)?
     var onRequestAccess: (() -> Void)?
@@ -133,15 +135,33 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             for item in snapshot.history {
                 let menuItem = NSMenuItem(
                     title: MenuText.preview(item.text),
-                    action: #selector(selectHistory(_:)),
+                    action: nil,
                     keyEquivalent: ""
                 )
-                menuItem.target = self
-                menuItem.representedObject = item.id.uuidString
                 menuItem.toolTip = item.text.count > 2000 ? String(item.text.prefix(2000)) + "…" : item.text
+                let actions = NSMenu()
+                actions.autoenablesItems = false
+                for (title, action) in [
+                    ("コピー", #selector(selectHistory(_:))),
+                    ("削除", #selector(deleteHistory(_:))),
+                ] {
+                    let actionItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                    actionItem.target = self
+                    actionItem.representedObject = item.id.uuidString
+                    actions.addItem(actionItem)
+                }
+                menuItem.submenu = actions
                 menu.addItem(menuItem)
             }
         }
+        let clearHistory = NSMenuItem(
+            title: "履歴をすべて削除…",
+            action: #selector(clearHistory(_:)),
+            keyEquivalent: ""
+        )
+        clearHistory.target = self
+        clearHistory.isEnabled = !snapshot.history.isEmpty
+        menu.addItem(clearHistory)
         menu.addItem(.separator())
 
         let limitMenu = NSMenu()
@@ -223,6 +243,23 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func clearQueue(_ sender: NSMenuItem) {
         onClearQueue?()
+    }
+
+    @objc private func deleteHistory(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        onDeleteHistory?(id)
+    }
+
+    @objc private func clearHistory(_ sender: NSMenuItem) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "履歴をすべて削除しますか？"
+        alert.informativeText = "この操作は取り消せません。FIFO / FILO のキューとクリップボードの内容はそのまま残ります。"
+        alert.addButton(withTitle: "キャンセル")
+        alert.addButton(withTitle: "すべて削除")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        onClearHistory?()
     }
 
     @objc private func selectMaxHistory(_ sender: NSMenuItem) {

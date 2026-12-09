@@ -54,6 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.onSelectHistory = { [weak self] id in
             self?.selectHistory(id)
         }
+        status.onDeleteHistory = { [weak self] id in
+            self?.deleteHistory(id)
+        }
+        status.onClearHistory = { [weak self] in
+            self?.clearHistory()
+        }
         status.onClearQueue = { [weak self] in
             self?.clearQueue()
         }
@@ -169,6 +175,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func clearQueue() {
         store.clearQueue()
         oneShotOverride = false
+        persist()
+        status?.refreshTitle()
+    }
+
+    private func deleteHistory(_ id: UUID) {
+        store.deleteHistoryItem(id: id)
+        persist()
+        status?.refreshTitle()
+    }
+
+    private func clearHistory() {
+        store.clearHistory()
         persist()
         status?.refreshTitle()
     }

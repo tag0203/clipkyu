@@ -54,6 +54,58 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertEqual(store, ClipboardStore())
     }
 
+    func testHistoryDeletionsStayDeletedAfterReloadWithoutChangingQueue() throws {
+        for mode in ClipMode.allCases {
+            let url = directory.appendingPathComponent("\(mode.rawValue).json")
+            let files = ClipboardFileStore(url: url)
+            var store = ClipboardStore(mode: .fifo, maxHistory: 25)
+            for (index, text) in ["A", "B", "A"].enumerated() {
+                _ = store.ingest(
+                    PasteboardSnapshot(text: text, types: ["public.utf8-plain-text"]),
+                    now: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+                )
+            }
+            store.setMode(mode)
+            let before = store
+            try files.save(store)
+
+            let deletedID = store.history[0].id
+            store.deleteHistoryItem(id: deletedID)
+            try files.save(store)
+            guard case .loaded(let afterDelete) = ClipboardFileStore(url: url).load() else {
+                return XCTFail("expected a loaded store after individual deletion")
+            }
+            XCTAssertEqual(afterDelete, store)
+            XCTAssertNil(afterDelete.historyItem(id: deletedID))
+            XCTAssertEqual(afterDelete.history, Array(before.history.dropFirst()))
+            XCTAssertEqual(afterDelete.queue, before.queue)
+            XCTAssertEqual(afterDelete.stagedID, before.stagedID)
+
+            store = afterDelete
+            store.clearHistory()
+            try files.save(store)
+            guard case .loaded(var afterClear) = ClipboardFileStore(url: url).load() else {
+                return XCTFail("expected a loaded store after clearing history")
+            }
+            XCTAssertEqual(afterClear, store)
+            XCTAssertTrue(afterClear.history.isEmpty)
+            XCTAssertEqual(afterClear.queue, before.queue)
+            XCTAssertEqual(afterClear.stagedID, before.stagedID)
+            XCTAssertEqual(afterClear.mode, before.mode)
+            XCTAssertEqual(afterClear.maxHistory, before.maxHistory)
+
+            // Startup restaging and internal pasteboard writes cannot restore deleted history.
+            if let staged = afterClear.restage() {
+                _ = afterClear.ingest(PasteboardSnapshot(
+                    text: staged.text,
+                    types: [ClipboardStore.internalTypeIdentifier]
+                ))
+            }
+            XCTAssertTrue(afterClear.history.isEmpty)
+            XCTAssertEqual(afterClear.queue, before.queue)
+        }
+    }
+
     func testCorruptFileIsMovedAsideAndReset() throws {
         let url = directory.appendingPathComponent("store.json")
         try Data("not json".utf8).write(to: url)
