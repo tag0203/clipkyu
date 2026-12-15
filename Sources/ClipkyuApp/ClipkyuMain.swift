@@ -9,7 +9,7 @@ private final class AppBox {
 struct ClipkyuMain {
     static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         let delegate = AppDelegate()
         AppBox.delegate = delegate
         app.delegate = delegate

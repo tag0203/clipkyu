@@ -27,6 +27,10 @@ final class ClipboardFileStoreTests: XCTestCase {
             PasteboardSnapshot(text: "B", types: ["public.utf8-plain-text"]),
             now: Date(timeIntervalSince1970: 1_700_000_001)
         )
+        fixture.setMode(.filo)
+        _ = fixture.ingest(PasteboardSnapshot(text: "C", types: []), now: t0)
+        fixture.setClearsQueueOnExit(true, for: .fifo)
+        fixture.setMode(.fifo)
 
         try files.save(fixture)
         guard case .loaded(let loaded) = files.load() else {
@@ -34,8 +38,10 @@ final class ClipboardFileStoreTests: XCTestCase {
         }
         XCTAssertEqual(loaded, fixture)
 
-        let raw = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(raw.contains("\"version\""))
+        let data = try Data(contentsOf: url)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["version"] as? Int, 2)
+        let raw = String(decoding: data, as: UTF8.self)
         XCTAssertTrue(raw.contains("\"fifo\""))
         XCTAssertTrue(raw.contains("25"))
         XCTAssertFalse(raw.contains("secret-should-not-be-here"))
@@ -43,6 +49,38 @@ final class ClipboardFileStoreTests: XCTestCase {
         let permissions = try FileManager.default.attributesOfItem(atPath: url.path)
         let mode = (permissions[.posixPermissions] as? NSNumber)?.intValue ?? -1
         XCTAssertEqual(mode & 0o777, 0o600)
+    }
+
+    func testVersionOneQueueMigratesToItsSavedModeOrFIFOFromNormal() throws {
+        let files = ClipboardFileStore(url: directory.appendingPathComponent("store.json"))
+        let id = "11111111-1111-1111-1111-111111111111"
+        for mode in ClipMode.allCases {
+            let raw = """
+                {
+                  "version": 1,
+                  "mode": "\(mode.rawValue)",
+                  "maxHistory": 25,
+                  "history": [{"id":"22222222-2222-2222-2222-222222222222","text":"History","createdAt":1700000000}],
+                  "queue": [{"id":"\(id)","text":"Saved clip","createdAt":1700000000}],
+                  "stagedID": \(mode == .normal ? "null" : "\"\(id)\"")
+                }
+                """
+            try Data(raw.utf8).write(to: files.url)
+            guard case .loaded(let loaded) = files.load() else {
+                return XCTFail("expected legacy data to load in mode \(mode)")
+            }
+            XCTAssertEqual(loaded.mode, mode)
+            XCTAssertEqual(loaded.maxHistory, 25)
+            XCTAssertEqual(loaded.history.map(\.text), ["History"])
+            XCTAssertEqual(loaded.queue(in: .fifo).map(\.text), mode == .filo ? [] : ["Saved clip"])
+            XCTAssertEqual(loaded.queue(in: .filo).map(\.text), mode == .filo ? ["Saved clip"] : [])
+            XCTAssertEqual(loaded.stagedID, mode == .normal ? nil : UUID(uuidString: id))
+            XCTAssertFalse(loaded.clearsQueueOnExit(.fifo))
+            XCTAssertFalse(loaded.clearsQueueOnExit(.filo))
+
+            try files.save(loaded)
+            XCTAssertEqual(files.load(), .loaded(loaded))
+        }
     }
 
     func testMissingFileCreatesANewStore() {

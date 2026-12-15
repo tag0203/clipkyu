@@ -2,8 +2,8 @@ import Foundation
 
 /// How copies are staged for the next paste.
 ///
-/// FIFO pastes the oldest queued item first. FILO pastes the newest first.
-/// Normal mode records history and does not touch the queue.
+/// FIFO pastes the oldest queued item first. LIFO pastes the newest first.
+/// Normal mode records history without adding to either queue.
 public enum ClipMode: String, Codable, Sendable, CaseIterable, Equatable {
     case normal
     case fifo
@@ -47,11 +47,11 @@ public struct IngestResult: Equatable, Sendable {
     public var skip: IngestSkip?
     /// True when a new history row was inserted. Consecutive duplicates do not insert.
     public var historyInserted: Bool
-    /// True when FIFO/FILO mode appended a queue item.
+    /// True when FIFO or LIFO mode appended a queue item.
     public var enqueued: Bool
     /// When set, the app should place this item on the pasteboard as an internal write.
     /// FIFO returns the oldest item (the user's latest copy is not what should be pasted next).
-    /// FILO returns the newest item.
+    /// LIFO returns the newest item.
     public var stage: ClipItem?
 
     public var shouldPersist: Bool {

@@ -34,11 +34,12 @@ jobs:
           set -euo pipefail
           codesign --verify --verbose=2 dist/Clipkyu.app
           plutil -lint dist/Clipkyu.app/Contents/Info.plist
-          lsui="$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' dist/Clipkyu.app/Contents/Info.plist)"
-          case "$lsui" in
-            true|TRUE|1|YES) ;;
-            *) echo "LSUIElement was '$lsui'"; exit 1 ;;
-          esac
+          for background_key in LSUIElement LSBackgroundOnly; do
+            if /usr/libexec/PlistBuddy -c "Print :$background_key" dist/Clipkyu.app/Contents/Info.plist >/dev/null 2>&1; then
+              echo "$background_key is not allowed in the windowed app"
+              exit 1
+            fi
+          done
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' dist/Clipkyu.app/Contents/Info.plist)"
           test "$bundle_id" = "app.clipkyu.Clipkyu"
           if codesign -d --entitlements :- dist/Clipkyu.app 2>/dev/null | grep -q "com.apple.security.network"; then

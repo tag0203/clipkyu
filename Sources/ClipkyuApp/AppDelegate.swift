@@ -1,5 +1,6 @@
 import AppKit
 import ClipkyuCore
+import SwiftUI
 import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -8,14 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeys = HotkeyMonitor()
     private let fileStore: ClipboardFileStore
     private var store: ClipboardStore
-    private var status: StatusBarController?
+    private var window: NSWindow?
+    private lazy var windowState = ClipboardWindowState(snapshot: makeSnapshot())
     private var timer: Timer?
     private var oneShotOverride = false
     /// Decision and staged id frozen on ⌘V key-down. Key-up applies this, not the pasteboard then.
     private var pendingPaste: PastePressCapture?
     private var saveFailed = false
     private var startupNotice: String?
-    private let version: String
 
     override init() {
         let files = ClipboardFileStore(url: ClipboardFileStore.defaultURL())
@@ -28,55 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store = loaded
             startupNotice = "保存データが壊れていたため、退避して空の状態で起動しました。"
         }
-        if let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-           !short.isEmpty {
-            version = short
-        } else {
-            version = "0.1.0"
-        }
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
         if let staged = store.restage() {
             pasteboard.writeInternal(staged.text)
         }
         persist()
-
-        let status = StatusBarController()
-        status.snapshotProvider = { [weak self] in
-            self?.makeSnapshot() ?? .empty
-        }
-        status.onSelectMode = { [weak self] mode in
-            self?.selectMode(mode)
-        }
-        status.onSelectHistory = { [weak self] id in
-            self?.selectHistory(id)
-        }
-        status.onDeleteHistory = { [weak self] id in
-            self?.deleteHistory(id)
-        }
-        status.onClearHistory = { [weak self] in
-            self?.clearHistory()
-        }
-        status.onClearQueue = { [weak self] in
-            self?.clearQueue()
-        }
-        status.onSelectMaxHistory = { [weak self] value in
-            self?.selectMaxHistory(value)
-        }
-        status.onRequestAccess = { [weak self] in
-            self?.requestAccess()
-        }
-        status.onOpenSettings = { [weak self] in
-            self?.openSettings()
-        }
-        status.onQuit = { [weak self] in
-            self?.quit()
-        }
-        self.status = status
-        status.refreshTitle()
 
         hotkeys.onPlainCommandVDown = { [weak self] in
             self?.captureCommandV()
@@ -86,6 +46,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hotkeys.refresh()
         startTimer()
+        installMainMenu()
+        showWindow()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let window, !window.isVisible || window.isMiniaturized else { return true }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -104,17 +79,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func pollPasteboard() {
         hotkeys.refresh()
-        guard let snapshot = pasteboard.poll() else { return }
-        let result = store.ingest(snapshot)
-        guard result.skip == nil else { return }
-        oneShotOverride = false
+        defer { refreshWindow() }
+        guard let result = ingestPasteboardChange() else { return }
         if let stage = result.stage {
             pasteboard.writeInternal(stage.text)
         }
         if result.shouldPersist {
             persist()
         }
-        status?.refreshTitle()
+    }
+
+    private func ingestPasteboardChange() -> IngestResult? {
+        guard let snapshot = pasteboard.poll() else { return nil }
+        let result = store.ingest(snapshot)
+        guard result.skip == nil else { return nil }
+        oneShotOverride = false
+        return result
     }
 
     private func captureCommandV() {
@@ -143,27 +123,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let stage = store.stagedItem() {
                 pasteboard.writeInternal(stage.text)
             }
-            status?.refreshTitle()
         case .advance:
             oneShotOverride = false
-            _ = store.advanceAfterPaste(of: pending.stagedID)
-            if let next = store.stagedItem() {
+            if let next = store.advanceAfterPaste(of: pending.stagedID) {
                 pasteboard.writeInternal(next.text)
             }
             persist()
-            status?.refreshTitle()
+            refreshWindow()
         case .ignore:
             break
         }
     }
 
     private func selectMode(_ mode: ClipMode) {
+        guard mode != store.mode else { return }
+        // A copy made before the mode switch belongs to the outgoing mode.
+        _ = ingestPasteboardChange()
+        pendingPaste = nil
+        oneShotOverride = false
         if let stage = store.setMode(mode) {
             pasteboard.writeInternal(stage.text)
         }
-        oneShotOverride = false
         persist()
-        status?.refreshTitle()
+        refreshWindow()
+    }
+
+    private func setClearsQueueOnExit(_ enabled: Bool, for mode: ClipMode) {
+        store.setClearsQueueOnExit(enabled, for: mode)
+        persist()
+        refreshWindow()
     }
 
     private func selectHistory(_ id: UUID) {
@@ -173,43 +161,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func clearQueue() {
+        _ = ingestPasteboardChange()
         store.clearQueue()
+        pendingPaste = nil
         oneShotOverride = false
         persist()
-        status?.refreshTitle()
+        refreshWindow()
     }
 
     private func deleteHistory(_ id: UUID) {
         store.deleteHistoryItem(id: id)
         persist()
-        status?.refreshTitle()
+        refreshWindow()
     }
 
     private func clearHistory() {
         store.clearHistory()
         persist()
-        status?.refreshTitle()
+        refreshWindow()
     }
 
     private func selectMaxHistory(_ value: Int) {
         store.setMaxHistory(value)
         persist()
-        status?.refreshTitle()
+        refreshWindow()
     }
 
     private func requestAccess() {
         hotkeys.requestPermission()
         hotkeys.refresh()
-        status?.refreshTitle()
-    }
-
-    private func openSettings() {
-        hotkeys.openSystemSettings()
-    }
-
-    private func quit() {
-        persist()
-        NSApp.terminate(nil)
+        refreshWindow()
     }
 
     private func persist() {
@@ -222,17 +203,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func makeSnapshot() -> StatusBarController.Snapshot {
-        StatusBarController.Snapshot(
-            version: version,
-            mode: store.mode,
-            maxHistory: store.maxHistory,
-            history: store.history,
-            queue: store.queue,
-            stagedID: store.stagedID,
+    private func refreshWindow() {
+        let snapshot = makeSnapshot()
+        if snapshot != windowState.snapshot {
+            windowState.snapshot = snapshot
+        }
+    }
+
+    private func makeSnapshot() -> ClipboardWindowState.Snapshot {
+        ClipboardWindowState.Snapshot(
+            store: store,
             accessibilityTrusted: hotkeys.isTrusted,
             saveFailed: saveFailed,
             notice: startupNotice
         )
+    }
+
+    private func showWindow() {
+        let content = ClipboardWindow(
+            state: windowState,
+            selectMode: { [weak self] in self?.selectMode($0) },
+            copyHistory: { [weak self] in self?.selectHistory($0) },
+            deleteHistory: { [weak self] in self?.deleteHistory($0) },
+            clearHistory: { [weak self] in self?.clearHistory() },
+            clearQueue: { [weak self] in self?.clearQueue() },
+            setClearsQueueOnExit: { [weak self] enabled, mode in
+                self?.setClearsQueueOnExit(enabled, for: mode)
+            },
+            selectMaxHistory: { [weak self] in self?.selectMaxHistory($0) },
+            requestAccess: { [weak self] in self?.requestAccess() },
+            openSettings: { [weak self] in self?.hotkeys.openSystemSettings() }
+        )
+        let initialSize = NSSize(width: 960, height: 620)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Clipkyu"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = NSHostingController(rootView: content)
+        window.setContentSize(initialSize)
+        window.contentMinSize = NSSize(width: 720, height: 460)
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.window = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+        let appItem = mainMenu.addItem(withTitle: "Clipkyu", action: nil, keyEquivalent: "")
+        let appMenu = NSMenu(title: "Clipkyu")
+        appMenu.addItem(
+            withTitle: "Clipkyu について",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Clipkyu を終了",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appItem.submenu = appMenu
+
+        let windowItem = mainMenu.addItem(withTitle: "ウィンドウ", action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: "ウィンドウ")
+        windowMenu.addItem(
+            withTitle: "最小化",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        windowMenu.addItem(
+            withTitle: "閉じる",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
+        windowItem.submenu = windowMenu
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 }

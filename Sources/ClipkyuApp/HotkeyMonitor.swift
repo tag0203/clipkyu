@@ -19,11 +19,10 @@ final class HotkeyMonitor {
     var onPlainCommandVDown: (() -> Void)?
     var onPlainCommandVUp: (() -> Void)?
 
-    var isTrusted: Bool {
-        AXIsProcessTrusted()
-    }
+    private(set) var isTrusted = false
 
     func refresh() {
+        isTrusted = AXIsProcessTrusted()
         if isTrusted {
             startIfNeeded()
         } else {
@@ -52,7 +51,7 @@ final class HotkeyMonitor {
     }
 
     private func startIfNeeded() {
-        guard monitor == nil, isTrusted else { return }
+        guard monitor == nil else { return }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return }
             let phase: KeyPhase

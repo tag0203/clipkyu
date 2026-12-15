@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a menu-bar .app. Ad-hoc signed so Accessibility can stick to the bundle id.
+# Build a macOS .app. Ad-hoc signed so Accessibility can stick to the bundle id.
 # No entitlements file: the app is unsandboxed and has no network client or server entitlement.
 set -euo pipefail
 

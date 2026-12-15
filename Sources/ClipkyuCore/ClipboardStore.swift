@@ -1,12 +1,18 @@
 import Foundation
 
-/// In-memory clipboard history and the separate FIFO/FILO paste queue.
+struct PasteQueue: Codable, Equatable, Sendable {
+    /// Oldest first in both queue modes.
+    var items: [ClipItem] = []
+    var clearsOnExit = false
+}
+
+/// In-memory clipboard history and independent FIFO and LIFO paste queues.
 ///
 /// Policy:
 /// - A real user copy is recorded in history (newest first) unless it is empty,
 ///   not text, marked internal, or carries a concealed / transient / auto-generated
 ///   pasteboard type. Consecutive identical history heads collapse into one row.
-/// - In FIFO or FILO mode that same copy is also appended to the queue. The queue
+/// - In FIFO or LIFO mode that same copy is also appended to the active queue. Each queue
 ///   keeps duplicates on purpose, so the same snippet can be pasted twice. Queue
 ///   items are distinct values from history items.
 /// - Advancing the queue removes only the staged queue item. It does not insert,
@@ -15,7 +21,7 @@ import Foundation
 ///   to the pasteboard) are ignored, so putting the next item on the clipboard
 ///   cannot create a new history row.
 ///
-/// The queue is oldest-first. FIFO stages `queue.first`. FILO stages `queue.last`.
+/// FIFO stages the oldest item. LIFO stages the newest item.
 /// Not thread-safe; the app uses it on the main thread.
 public struct ClipboardStore: Equatable, Sendable {
     public static let defaultMaxHistory = 50
@@ -33,8 +39,9 @@ public struct ClipboardStore: Equatable, Sendable {
     public private(set) var maxHistory: Int
     /// Newest first.
     public private(set) var history: [ClipItem]
-    /// Oldest first.
-    public private(set) var queue: [ClipItem]
+    private var queues: [ClipMode: PasteQueue]
+    /// The active queue in copy order. Normal mode has no active queue.
+    public var queue: [ClipItem] { queue(in: mode) }
     /// Queue item currently prepared as the next paste. Nil in normal mode and when the queue is empty.
     public private(set) var stagedID: UUID?
 
@@ -45,10 +52,30 @@ public struct ClipboardStore: Equatable, Sendable {
         queue: [ClipItem] = [],
         stagedID: UUID? = nil
     ) {
+        // A single queue from an older store belongs to its saved mode.
+        // A save in normal mode did not record which queue mode was used.
+        self.init(
+            mode: mode,
+            maxHistory: maxHistory,
+            history: history,
+            fifo: PasteQueue(items: mode == .filo ? [] : queue),
+            lifo: PasteQueue(items: mode == .filo ? queue : []),
+            stagedID: stagedID
+        )
+    }
+
+    init(
+        mode: ClipMode,
+        maxHistory: Int,
+        history: [ClipItem],
+        fifo: PasteQueue,
+        lifo: PasteQueue,
+        stagedID: UUID?
+    ) {
         self.mode = mode
         self.maxHistory = max(Self.minimumMaxHistory, maxHistory)
         self.history = history
-        self.queue = queue
+        queues = [.fifo: fifo, .filo: lifo]
         self.stagedID = stagedID
         trimHistory()
         if let stagedID, !self.queue.contains(where: { $0.id == stagedID }) {
@@ -62,6 +89,22 @@ public struct ClipboardStore: Equatable, Sendable {
 
     public func historyItem(id: UUID) -> ClipItem? {
         history.first { $0.id == id }
+    }
+
+    public func queue(in mode: ClipMode) -> [ClipItem] {
+        queueState(for: mode).items
+    }
+
+    public func clearsQueueOnExit(_ mode: ClipMode) -> Bool {
+        queueState(for: mode).clearsOnExit
+    }
+
+    public mutating func setClearsQueueOnExit(_ enabled: Bool, for mode: ClipMode) {
+        queues[mode]?.clearsOnExit = enabled
+    }
+
+    func queueState(for mode: ClipMode) -> PasteQueue {
+        queues[mode, default: PasteQueue()]
     }
 
     public func stagedItem() -> ClipItem? {
@@ -91,13 +134,12 @@ public struct ClipboardStore: Equatable, Sendable {
             historyInserted = true
         }
 
-        guard mode == .fifo || mode == .filo else {
+        guard mode != .normal else {
             return IngestResult(skip: nil, historyInserted: historyInserted, enqueued: false, stage: nil)
         }
 
-        queue.append(ClipItem(id: UUID(), text: text, createdAt: now))
-        let stageItem = (mode == .fifo) ? queue.first : queue.last
-        stagedID = stageItem?.id
+        queues[mode]?.items.append(ClipItem(id: UUID(), text: text, createdAt: now))
+        let stageItem = restage()
         return IngestResult(skip: nil, historyInserted: historyInserted, enqueued: true, stage: stageItem)
     }
 
@@ -107,39 +149,32 @@ public struct ClipboardStore: Equatable, Sendable {
     /// (the clipboard should keep the text that was just pasted). History is not modified.
     @discardableResult
     public mutating func advanceAfterPaste(of pastedID: UUID? = nil) -> ClipItem? {
-        guard mode == .fifo || mode == .filo else { return nil }
-        guard let current = pastedID ?? stagedID else { return nil }
-        if let index = queue.firstIndex(where: { $0.id == current }) {
-            queue.remove(at: index)
-        }
+        guard let current = pastedID ?? stagedID,
+              let index = queue.firstIndex(where: { $0.id == current }) else { return nil }
+        queues[mode]?.items.remove(at: index)
         return restage()
     }
 
     /// Points `stagedID` at the item that should be pasted next for the current mode.
-    /// Normal mode clears the stage and leaves the queue in place.
+    /// Normal mode clears the stage.
     @discardableResult
     public mutating func restage() -> ClipItem? {
-        switch mode {
-        case .normal:
-            stagedID = nil
-            return nil
-        case .fifo:
-            stagedID = queue.first?.id
-            return queue.first
-        case .filo:
-            stagedID = queue.last?.id
-            return queue.last
-        }
+        let item = mode == .filo ? queue.last : queue.first
+        stagedID = item?.id
+        return item
     }
 
     @discardableResult
     public mutating func setMode(_ mode: ClipMode) -> ClipItem? {
+        if mode != self.mode, clearsQueueOnExit(self.mode) {
+            clearQueue()
+        }
         self.mode = mode
         return restage()
     }
 
     public mutating func clearQueue() {
-        queue.removeAll()
+        queues[mode]?.items.removeAll()
         stagedID = nil
     }
 
