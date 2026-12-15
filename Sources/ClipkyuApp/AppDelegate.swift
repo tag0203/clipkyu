@@ -244,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func showWindow() {
+        let minimumSize = NSSize(width: 800, height: 520)
         let content = ClipboardWindow(
             state: windowState,
             selectMode: { [weak self] in self?.selectMode($0) },
@@ -259,6 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             openSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
             dismissAccessibilityGuide: { [weak self] in self?.setAccessibilityGuideDismissed(true) }
         )
+        // The hosting controller derives the window's minimum from its root view.
+        .frame(minWidth: minimumSize.width, minHeight: minimumSize.height)
         let initialSize = NSSize(width: 960, height: 620)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
@@ -270,8 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentViewController = NSHostingController(rootView: content)
+        window.contentMinSize = minimumSize
         window.setContentSize(initialSize)
-        window.contentMinSize = NSSize(width: 720, height: 460)
         window.isReleasedWhenClosed = false
         window.center()
         self.window = window
