@@ -138,6 +138,7 @@ struct PersistedClipboard: Codable, Equatable {
     var fifo: PasteQueue
     var lifo: PasteQueue
     var stagedID: UUID?
+    var isAccessibilityGuideDismissed: Bool?
 
     init(store: ClipboardStore) {
         version = ClipboardFileStore.currentFileVersion
@@ -147,6 +148,7 @@ struct PersistedClipboard: Codable, Equatable {
         fifo = store.queueState(for: .fifo)
         lifo = store.queueState(for: .filo)
         stagedID = store.stagedID
+        isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
     }
 }
 
@@ -160,5 +162,6 @@ extension ClipboardStore {
             lifo: persisted.lifo,
             stagedID: persisted.stagedID
         )
+        isAccessibilityGuideDismissed = persisted.isAccessibilityGuideDismissed ?? false
     }
 }

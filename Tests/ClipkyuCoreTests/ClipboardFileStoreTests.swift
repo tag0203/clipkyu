@@ -92,6 +92,26 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertEqual(store, ClipboardStore())
     }
 
+    func testAccessibilityGuideDefaultsToVisibleAndSavesDismissal() throws {
+        let files = ClipboardFileStore(url: directory.appendingPathComponent("store.json"))
+        var previous = PersistedClipboard(store: ClipboardStore())
+        previous.isAccessibilityGuideDismissed = nil
+        try ClipboardFileStore.makeEncoder().encode(previous).write(to: files.url)
+
+        guard case .loaded(var store) = files.load() else {
+            return XCTFail("expected a store without the accessibility preference to load")
+        }
+        XCTAssertFalse(store.isAccessibilityGuideDismissed)
+
+        store.isAccessibilityGuideDismissed = true
+        try files.save(store)
+        XCTAssertEqual(files.load(), .loaded(store))
+
+        store.isAccessibilityGuideDismissed = false
+        try files.save(store)
+        XCTAssertEqual(files.load(), .loaded(store))
+    }
+
     func testHistoryDeletionsStayDeletedAfterReloadWithoutChangingQueue() throws {
         for mode in ClipMode.allCases {
             let url = directory.appendingPathComponent("\(mode.rawValue).json")

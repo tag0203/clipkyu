@@ -37,6 +37,7 @@ public struct ClipboardStore: Equatable, Sendable {
 
     public private(set) var mode: ClipMode
     public private(set) var maxHistory: Int
+    public var isAccessibilityGuideDismissed = false
     /// Newest first.
     public private(set) var history: [ClipItem]
     private var queues: [ClipMode: PasteQueue]

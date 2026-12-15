@@ -3,7 +3,7 @@ import ClipkyuCore
 import SwiftUI
 import os
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let log = Logger(subsystem: "app.clipkyu.Clipkyu", category: "app")
     private let pasteboard = PasteboardController()
     private let hotkeys = HotkeyMonitor()
@@ -56,10 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window, !window.isVisible || window.isMiniaturized else { return true }
-        if window.isMiniaturized {
-            window.deminiaturize(nil)
-        }
-        window.makeKeyAndOrderFront(nil)
+        revealWindow(window)
         return false
     }
 
@@ -193,6 +190,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshWindow()
     }
 
+    private func setAccessibilityGuideDismissed(_ dismissed: Bool) {
+        store.isAccessibilityGuideDismissed = dismissed
+        persist()
+        refreshWindow()
+    }
+
+    @objc private func showAccessibilityGuide(_ sender: Any?) {
+        guard !hotkeys.isTrusted else { return }
+        setAccessibilityGuideDismissed(false)
+        if let window {
+            revealWindow(window)
+        }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(showAccessibilityGuide(_:)) else { return true }
+        menuItem.title = hotkeys.isTrusted ? "アクセシビリティ許可済み" : "アクセシビリティの案内を表示"
+        return !hotkeys.isTrusted && store.isAccessibilityGuideDismissed
+    }
+
+    private func revealWindow(_ window: NSWindow) {
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     private func persist() {
         do {
             try fileStore.save(store)
@@ -232,7 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             selectMaxHistory: { [weak self] in self?.selectMaxHistory($0) },
             requestAccess: { [weak self] in self?.requestAccess() },
-            openSettings: { [weak self] in self?.hotkeys.openSystemSettings() }
+            openSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
+            dismissAccessibilityGuide: { [weak self] in self?.setAccessibilityGuideDismissed(true) }
         )
         let initialSize = NSSize(width: 960, height: 620)
         let window = NSWindow(
@@ -263,6 +288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        let guideItem = appMenu.addItem(
+            withTitle: "アクセシビリティの案内を表示",
+            action: #selector(showAccessibilityGuide(_:)),
+            keyEquivalent: ""
+        )
+        guideItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Clipkyu を終了",

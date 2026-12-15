@@ -29,6 +29,7 @@ struct ClipboardWindow: View {
     let selectMaxHistory: (Int) -> Void
     let requestAccess: () -> Void
     let openSettings: () -> Void
+    let dismissAccessibilityGuide: () -> Void
 
     @State private var copiedID: UUID?
     @State private var confirmingClearHistory = false
@@ -59,7 +60,9 @@ struct ClipboardWindow: View {
                         .frame(width: min(440, max(262, bounds.size.width * 0.38)))
                 }
             }
-            accessibilityBar
+            if !state.snapshot.accessibilityTrusted && !store.isAccessibilityGuideDismissed {
+                accessibilityGuide
+            }
         }
         .padding(.horizontal, 24)
         .padding(.top, 16)
@@ -365,24 +368,29 @@ struct ClipboardWindow: View {
         .help(Text(verbatim: String(item.text.prefix(2000))))
     }
 
-    private var accessibilityBar: some View {
-        let trusted = state.snapshot.accessibilityTrusted
-
-        return HStack(spacing: 10) {
-            Image(systemName: trusted ? "checkmark.shield" : "accessibility")
+    private var accessibilityGuide: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "accessibility")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(palette.accent)
                 .accessibilityHidden(true)
-            Text(trusted ? "アクセシビリティ許可済み" : "⌘V での自動送りにはアクセシビリティ権限が必要です")
+            Text("⌘V での自動送りにはアクセシビリティ権限が必要です")
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
-            if !trusted {
-                Button("権限をリクエスト", action: requestAccess)
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(palette.accent)
-            }
+            Button("権限をリクエスト", action: requestAccess)
+                .buttonStyle(.bordered)
+                .foregroundStyle(palette.accent)
             Button("システム設定を開く", action: openSettings)
                 .buttonStyle(.borderless)
+            Button(action: dismissAccessibilityGuide) {
+                Label("アクセシビリティの案内を閉じる", systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("アクセシビリティの案内を閉じる")
         }
         .font(.callout)
         .padding(.horizontal, 14)
