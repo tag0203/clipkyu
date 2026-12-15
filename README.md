@@ -133,6 +133,12 @@ Linux ではコアのテストだけがパッケージに含まれます。ア�
 12. `~/Library/Application Support/Clipkyu/store.json` 以外にデータが書き出されていないこと。
 13. 両方のキューに項目を残し、キュー設定で FIFO の自動削除だけをオンにする。FIFO を離れたときに FIFO だけ空になり、履歴と LIFO は残ること。再起動しても設定が維持されること。
 
+## Disclaimer / 免責
+
+Clipkyu は個人の独立したプロジェクトです。Clibor およびその作者とは、提携、承認、その他の関係はありません。Clibor はそれぞれの権利者に帰属します。
+
+Clipkyu is an independent personal project, not affiliated with, endorsed by, or connected to Clibor or its author. Clibor is the property of its respective owner.
+
 ## ライセンス
 
 MIT License。`LICENSE` を参照してください。
