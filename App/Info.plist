@@ -22,12 +22,10 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
-	<key>LSUIElement</key>
-	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>FIFO/FILO の貼り付けキューを進めるため、ほかのアプリでの ⌘V を検知します。クリップボードの内容はこの Mac の中だけに保存します。</string>
+	<string>FIFO/LIFO の貼り付けキューを進めるため、ほかのアプリでの ⌘V を検知します。クリップボードの内容はこの Mac の中だけに保存します。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 tag0203. MIT License.</string>
 </dict>

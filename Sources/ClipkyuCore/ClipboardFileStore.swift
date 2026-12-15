@@ -9,7 +9,7 @@ public enum LoadOutcome: Equatable, Sendable {
 
 /// JSON file in Application Support. Local only; permissions are owner-read/write.
 public struct ClipboardFileStore {
-    public static let currentFileVersion = 1
+    public static let currentFileVersion = 2
 
     public let url: URL
     private let fileManager: FileManager
@@ -49,8 +49,24 @@ public struct ClipboardFileStore {
         }
         do {
             let data = try Data(contentsOf: url)
-            let persisted = try Self.makeDecoder().decode(PersistedClipboard.self, from: data)
-            return .loaded(ClipboardStore(persisted: persisted))
+            let decoder = Self.makeDecoder()
+            let header = try decoder.decode(FileHeader.self, from: data)
+            switch header.version {
+            case 1:
+                let legacy = try decoder.decode(LegacyClipboard.self, from: data)
+                return .loaded(ClipboardStore(
+                    mode: legacy.mode,
+                    maxHistory: legacy.maxHistory,
+                    history: legacy.history,
+                    queue: legacy.queue,
+                    stagedID: legacy.stagedID
+                ))
+            case Self.currentFileVersion:
+                let persisted = try decoder.decode(PersistedClipboard.self, from: data)
+                return .loaded(ClipboardStore(persisted: persisted))
+            default:
+                throw CocoaError(.fileReadCorruptFile)
+            }
         } catch {
             let backup = quarantine()
             return .resetAfterCorruptFile(ClipboardStore(), backupURL: backup)
@@ -102,21 +118,37 @@ public struct ClipboardFileStore {
     }
 }
 
+private struct FileHeader: Decodable {
+    let version: Int
+}
+
+private struct LegacyClipboard: Decodable {
+    let mode: ClipMode
+    let maxHistory: Int
+    let history: [ClipItem]
+    let queue: [ClipItem]
+    let stagedID: UUID?
+}
+
 struct PersistedClipboard: Codable, Equatable {
     var version: Int
     var mode: ClipMode
     var maxHistory: Int
     var history: [ClipItem]
-    var queue: [ClipItem]
+    var fifo: PasteQueue
+    var lifo: PasteQueue
     var stagedID: UUID?
+    var isAccessibilityGuideDismissed: Bool?
 
     init(store: ClipboardStore) {
         version = ClipboardFileStore.currentFileVersion
         mode = store.mode
         maxHistory = store.maxHistory
         history = store.history
-        queue = store.queue
+        fifo = store.queueState(for: .fifo)
+        lifo = store.queueState(for: .filo)
         stagedID = store.stagedID
+        isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
     }
 }
 
@@ -126,8 +158,10 @@ extension ClipboardStore {
             mode: persisted.mode,
             maxHistory: persisted.maxHistory,
             history: persisted.history,
-            queue: persisted.queue,
+            fifo: persisted.fifo,
+            lifo: persisted.lifo,
             stagedID: persisted.stagedID
         )
+        isAccessibilityGuideDismissed = persisted.isAccessibilityGuideDismissed ?? false
     }
 }

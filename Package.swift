@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// The menu-bar app is macOS-only. On Linux the manifest builds just the core
+// The windowed app is macOS-only. On Linux the manifest builds just the core
 // library so `swift test` can run the queue and history tests.
 #if os(macOS)
 let packagePlatforms: [SupportedPlatform]? = [.macOS(.v13)]

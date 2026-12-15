@@ -27,6 +27,10 @@ final class ClipboardFileStoreTests: XCTestCase {
             PasteboardSnapshot(text: "B", types: ["public.utf8-plain-text"]),
             now: Date(timeIntervalSince1970: 1_700_000_001)
         )
+        fixture.setMode(.filo)
+        _ = fixture.ingest(PasteboardSnapshot(text: "C", types: []), now: t0)
+        fixture.setClearsQueueOnExit(true, for: .fifo)
+        fixture.setMode(.fifo)
 
         try files.save(fixture)
         guard case .loaded(let loaded) = files.load() else {
@@ -34,8 +38,10 @@ final class ClipboardFileStoreTests: XCTestCase {
         }
         XCTAssertEqual(loaded, fixture)
 
-        let raw = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(raw.contains("\"version\""))
+        let data = try Data(contentsOf: url)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["version"] as? Int, 2)
+        let raw = String(decoding: data, as: UTF8.self)
         XCTAssertTrue(raw.contains("\"fifo\""))
         XCTAssertTrue(raw.contains("25"))
         XCTAssertFalse(raw.contains("secret-should-not-be-here"))
@@ -45,6 +51,38 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertEqual(mode & 0o777, 0o600)
     }
 
+    func testVersionOneQueueMigratesToItsSavedModeOrFIFOFromNormal() throws {
+        let files = ClipboardFileStore(url: directory.appendingPathComponent("store.json"))
+        let id = "11111111-1111-1111-1111-111111111111"
+        for mode in ClipMode.allCases {
+            let raw = """
+                {
+                  "version": 1,
+                  "mode": "\(mode.rawValue)",
+                  "maxHistory": 25,
+                  "history": [{"id":"22222222-2222-2222-2222-222222222222","text":"History","createdAt":1700000000}],
+                  "queue": [{"id":"\(id)","text":"Saved clip","createdAt":1700000000}],
+                  "stagedID": \(mode == .normal ? "null" : "\"\(id)\"")
+                }
+                """
+            try Data(raw.utf8).write(to: files.url)
+            guard case .loaded(let loaded) = files.load() else {
+                return XCTFail("expected legacy data to load in mode \(mode)")
+            }
+            XCTAssertEqual(loaded.mode, mode)
+            XCTAssertEqual(loaded.maxHistory, 25)
+            XCTAssertEqual(loaded.history.map(\.text), ["History"])
+            XCTAssertEqual(loaded.queue(in: .fifo).map(\.text), mode == .filo ? [] : ["Saved clip"])
+            XCTAssertEqual(loaded.queue(in: .filo).map(\.text), mode == .filo ? ["Saved clip"] : [])
+            XCTAssertEqual(loaded.stagedID, mode == .normal ? nil : UUID(uuidString: id))
+            XCTAssertFalse(loaded.clearsQueueOnExit(.fifo))
+            XCTAssertFalse(loaded.clearsQueueOnExit(.filo))
+
+            try files.save(loaded)
+            XCTAssertEqual(files.load(), .loaded(loaded))
+        }
+    }
+
     func testMissingFileCreatesANewStore() {
         let url = directory.appendingPathComponent("missing.json")
         let outcome = ClipboardFileStore(url: url).load()
@@ -52,6 +90,78 @@ final class ClipboardFileStoreTests: XCTestCase {
             return XCTFail("expected a new store")
         }
         XCTAssertEqual(store, ClipboardStore())
+    }
+
+    func testAccessibilityGuideDefaultsToVisibleAndSavesDismissal() throws {
+        let files = ClipboardFileStore(url: directory.appendingPathComponent("store.json"))
+        var previous = PersistedClipboard(store: ClipboardStore())
+        previous.isAccessibilityGuideDismissed = nil
+        try ClipboardFileStore.makeEncoder().encode(previous).write(to: files.url)
+
+        guard case .loaded(var store) = files.load() else {
+            return XCTFail("expected a store without the accessibility preference to load")
+        }
+        XCTAssertFalse(store.isAccessibilityGuideDismissed)
+
+        store.isAccessibilityGuideDismissed = true
+        try files.save(store)
+        XCTAssertEqual(files.load(), .loaded(store))
+
+        store.isAccessibilityGuideDismissed = false
+        try files.save(store)
+        XCTAssertEqual(files.load(), .loaded(store))
+    }
+
+    func testHistoryDeletionsStayDeletedAfterReloadWithoutChangingQueue() throws {
+        for mode in ClipMode.allCases {
+            let url = directory.appendingPathComponent("\(mode.rawValue).json")
+            let files = ClipboardFileStore(url: url)
+            var store = ClipboardStore(mode: .fifo, maxHistory: 25)
+            for (index, text) in ["A", "B", "A"].enumerated() {
+                _ = store.ingest(
+                    PasteboardSnapshot(text: text, types: ["public.utf8-plain-text"]),
+                    now: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+                )
+            }
+            store.setMode(mode)
+            let before = store
+            try files.save(store)
+
+            let deletedID = store.history[0].id
+            store.deleteHistoryItem(id: deletedID)
+            try files.save(store)
+            guard case .loaded(let afterDelete) = ClipboardFileStore(url: url).load() else {
+                return XCTFail("expected a loaded store after individual deletion")
+            }
+            XCTAssertEqual(afterDelete, store)
+            XCTAssertNil(afterDelete.historyItem(id: deletedID))
+            XCTAssertEqual(afterDelete.history, Array(before.history.dropFirst()))
+            XCTAssertEqual(afterDelete.queue, before.queue)
+            XCTAssertEqual(afterDelete.stagedID, before.stagedID)
+
+            store = afterDelete
+            store.clearHistory()
+            try files.save(store)
+            guard case .loaded(var afterClear) = ClipboardFileStore(url: url).load() else {
+                return XCTFail("expected a loaded store after clearing history")
+            }
+            XCTAssertEqual(afterClear, store)
+            XCTAssertTrue(afterClear.history.isEmpty)
+            XCTAssertEqual(afterClear.queue, before.queue)
+            XCTAssertEqual(afterClear.stagedID, before.stagedID)
+            XCTAssertEqual(afterClear.mode, before.mode)
+            XCTAssertEqual(afterClear.maxHistory, before.maxHistory)
+
+            // Startup restaging and internal pasteboard writes cannot restore deleted history.
+            if let staged = afterClear.restage() {
+                _ = afterClear.ingest(PasteboardSnapshot(
+                    text: staged.text,
+                    types: [ClipboardStore.internalTypeIdentifier]
+                ))
+            }
+            XCTAssertTrue(afterClear.history.isEmpty)
+            XCTAssertEqual(afterClear.queue, before.queue)
+        }
     }
 
     func testCorruptFileIsMovedAsideAndReset() throws {

@@ -240,33 +240,145 @@ final class ClipboardStoreTests: XCTestCase {
     }
 
     func testClearQueueLeavesHistoryAndMode() {
-        var fixture = Fixture(store: ClipboardStore(mode: .filo))
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.copy("FIFO")
+        fixture.store.setMode(.filo)
         fixture.copy("A")
         fixture.copy("B")
         let history = fixture.store.history
         fixture.store.clearQueue()
         XCTAssertTrue(fixture.store.queue.isEmpty)
+        XCTAssertEqual(fixture.store.queue(in: .fifo).map(\.text), ["FIFO"])
         XCTAssertNil(fixture.store.stagedID)
         XCTAssertEqual(fixture.store.mode, .filo)
         XCTAssertEqual(fixture.store.history, history)
     }
 
-    func testModeSwitchRestagesTheCorrectEndAndNormalKeepsTheQueue() {
+    func testDeleteHistoryRemovesOnlyTheSelectedIdentityAndPreservesQueue() {
+        for mode in ClipMode.allCases {
+            for index in 0..<3 {
+                var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+                for text in ["A", "B", "A"] {
+                    fixture.copy(text)
+                }
+                fixture.store.setMode(mode)
+                let before = fixture.store
+                let deleted = before.history[index]
+
+                fixture.store.deleteHistoryItem(id: deleted.id)
+
+                XCTAssertNil(fixture.store.historyItem(id: deleted.id))
+                XCTAssertEqual(fixture.store.history, before.history.filter { $0.id != deleted.id })
+                XCTAssertEqual(fixture.store.queue, before.queue)
+                XCTAssertEqual(fixture.store.stagedID, before.stagedID)
+                XCTAssertEqual(fixture.store.mode, before.mode)
+                XCTAssertEqual(fixture.store.maxHistory, before.maxHistory)
+            }
+        }
+    }
+
+    func testDeletingUnknownHistoryIdentityIsNoop() {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.copy("A")
+        let before = fixture.store
+        fixture.store.deleteHistoryItem(id: UUID())
+        XCTAssertEqual(fixture.store, before)
+        // A queue identity must never remove either a history row or a queue item.
+        fixture.store.deleteHistoryItem(id: before.queue[0].id)
+        XCTAssertEqual(fixture.store, before)
+    }
+
+    func testClearHistoryPreservesQueueAndItsNextPasteInEveryMode() {
+        for mode in ClipMode.allCases {
+            var fixture = Fixture(store: ClipboardStore(mode: .fifo, maxHistory: 25))
+            for text in ["A", "B", "A"] {
+                fixture.copy(text)
+            }
+            fixture.store.setMode(.filo)
+            for text in ["X", "Y", "Z"] {
+                fixture.copy(text)
+            }
+            fixture.store.setMode(mode)
+            let before = fixture.store
+
+            fixture.store.clearHistory()
+
+            XCTAssertTrue(fixture.store.history.isEmpty)
+            XCTAssertEqual(fixture.store.queue(in: .fifo), before.queue(in: .fifo))
+            XCTAssertEqual(fixture.store.queue(in: .filo), before.queue(in: .filo))
+            XCTAssertEqual(fixture.store.stagedID, before.stagedID)
+            XCTAssertEqual(fixture.store.mode, before.mode)
+            XCTAssertEqual(fixture.store.maxHistory, before.maxHistory)
+            let cleared = fixture.store
+            fixture.store.clearHistory()
+            fixture.store.deleteHistoryItem(id: before.history[0].id)
+            XCTAssertEqual(fixture.store, cleared)
+
+            if mode != .normal {
+                fixture.store.advanceAfterPaste()
+                XCTAssertEqual(fixture.store.queue.count, before.queue.count - 1)
+                XCTAssertEqual(fixture.store.stagedItem()?.text, mode == .fifo ? "B" : "Y")
+                XCTAssertTrue(fixture.store.history.isEmpty)
+            }
+        }
+    }
+
+    func testModeSwitchKeepsIndependentQueuesAndRestagesInPasteOrder() {
         var fixture = Fixture(store: ClipboardStore(mode: .fifo))
         fixture.copy("A")
         fixture.copy("B")
-        fixture.copy("C")
-        let history = fixture.store.history
-        let queue = fixture.store.queue
+        XCTAssertNil(fixture.store.setMode(.filo))
+        fixture.copy("X")
+        fixture.copy("Y")
 
-        XCTAssertEqual(fixture.store.setMode(.filo)?.text, "C")
-        XCTAssertEqual(fixture.store.queue, queue)
-        XCTAssertEqual(fixture.store.setMode(.normal)?.text, nil)
+        XCTAssertNil(fixture.store.setMode(.normal))
         XCTAssertNil(fixture.store.stagedItem())
-        XCTAssertEqual(fixture.store.queue, queue)
+        XCTAssertTrue(fixture.store.queue.isEmpty)
+        fixture.copy("Normal")
+
         XCTAssertEqual(fixture.store.setMode(.fifo)?.text, "A")
+        XCTAssertEqual(fixture.store.queue.map(\.text), ["A", "B"])
+        XCTAssertEqual(fixture.store.advanceAfterPaste()?.text, "B")
+        XCTAssertEqual(fixture.store.setMode(.filo)?.text, "Y")
+        XCTAssertEqual(fixture.store.queue.map(\.text), ["X", "Y"])
+        XCTAssertEqual(fixture.store.advanceAfterPaste()?.text, "X")
+        XCTAssertEqual(fixture.store.queue(in: .fifo).map(\.text), ["B"])
+        XCTAssertEqual(fixture.store.history.map(\.text), ["Normal", "Y", "X", "B", "A"])
+    }
+
+    func testClearOnExitAppliesOnlyToTheConfiguredOutgoingQueue() {
+        var fixture = Fixture(store: ClipboardStore(mode: .filo))
+        fixture.copy("LIFO item")
+        fixture.store.setMode(.fifo)
+        fixture.copy("FIFO item")
+        let history = fixture.store.history
+        XCTAssertFalse(fixture.store.clearsQueueOnExit(.fifo))
+        XCTAssertFalse(fixture.store.clearsQueueOnExit(.filo))
+
+        fixture.store.setClearsQueueOnExit(true, for: .fifo)
+        XCTAssertEqual(fixture.store.setMode(.fifo)?.text, "FIFO item")
+        XCTAssertEqual(fixture.store.setMode(.filo)?.text, "LIFO item")
+        XCTAssertTrue(fixture.store.queue(in: .fifo).isEmpty)
+
+        fixture.store.setMode(.normal)
+        XCTAssertEqual(fixture.store.queue(in: .filo).map(\.text), ["LIFO item"])
+        fixture.store.setMode(.filo)
+        fixture.store.setClearsQueueOnExit(true, for: .filo)
+        fixture.store.setMode(.normal)
+        XCTAssertTrue(fixture.store.queue(in: .filo).isEmpty)
         XCTAssertEqual(fixture.store.history, history)
-        XCTAssertEqual(fixture.store.queue, queue)
+    }
+
+    func testPastingAnItemFromAnotherModeDoesNotAdvanceTheActiveQueue() throws {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        let fifo = try XCTUnwrap(fixture.copy("FIFO").stage)
+        fixture.store.setMode(.filo)
+        let lifo = try XCTUnwrap(fixture.copy("LIFO").stage)
+
+        XCTAssertNil(fixture.store.advanceAfterPaste(of: fifo.id))
+        XCTAssertEqual(fixture.store.stagedItem(), lifo)
+        XCTAssertEqual(fixture.store.queue(in: .fifo), [fifo])
+        XCTAssertEqual(fixture.store.queue(in: .filo), [lifo])
     }
 
     func testAdvanceInNormalModeOrWithoutStageIsNoop() {
