@@ -1,3 +1,4 @@
+import AppKit
 import ClipkyuCore
 import SwiftUI
 
@@ -32,6 +33,9 @@ struct ClipboardWindow: View {
     @State private var copiedID: UUID?
     @State private var confirmingClearHistory = false
     @State private var showingQueueSettings = false
+
+    private let rowInset: CGFloat = 12
+    private let rowTrailingInset = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) + 4
 
     private var store: ClipboardStore { state.snapshot.store }
     private var palette: ClipboardPalette { ClipboardPalette(dark: colorScheme == .dark, mode: store.mode) }
@@ -132,14 +136,10 @@ struct ClipboardWindow: View {
                     icon: "clipboard"
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(store.history) { item in
-                            historyRow(item)
-                        }
+                clipRows {
+                    ForEach(store.history) { item in
+                        historyRow(item)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
                 }
             }
 
@@ -244,14 +244,10 @@ struct ClipboardWindow: View {
                 )
             } else {
                 let items = store.mode == .filo ? Array(store.queue.reversed()) : store.queue
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(items) { item in
-                            queueRow(item)
-                        }
+                clipRows {
+                    ForEach(items) { item in
+                        queueRow(item)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
                 }
             }
 
@@ -265,6 +261,20 @@ struct ClipboardWindow: View {
         .background { panelSurface }
     }
 
+    private func clipRows<Rows: View>(@ViewBuilder rows: @escaping () -> Rows) -> some View {
+        GeometryReader { viewport in
+            // Use the full viewport width before AppKit can reserve space for a scrollbar.
+            let rowWidth = max(0, viewport.size.width - rowInset - rowTrailingInset)
+            ScrollView {
+                LazyVStack(spacing: 8, content: rows)
+                    .frame(width: rowWidth)
+                    .padding(.leading, rowInset)
+                    .padding(.bottom, rowInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private var queueOverview: some View {
         VStack(alignment: .leading, spacing: 8) {
             queueSummary("FIFO", mode: .fifo)
@@ -275,7 +285,8 @@ struct ClipboardWindow: View {
                 .padding(.horizontal, 4)
                 .padding(.top, 3)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, rowInset)
+        .padding(.trailing, rowTrailingInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
