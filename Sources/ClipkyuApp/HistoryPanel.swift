@@ -46,6 +46,8 @@ final class HistoryPanel: NSPanel {
         guard !isVisible else { return }
         history.items = items
         history.selection = 0
+        // Start a fresh scroll view even if the history and selection are unchanged.
+        history.presentationID += 1
         let pointer = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main {
             let bounds = screen.visibleFrame
@@ -89,6 +91,7 @@ final class HistoryPanel: NSPanel {
 private final class HistoryPanelState: ObservableObject {
     @Published var items: [ClipItem] = []
     @Published var selection = 0
+    @Published var presentationID = 0
 
     func move(by offset: Int) {
         guard !items.isEmpty else { return }
@@ -140,8 +143,8 @@ private struct HistoryPanelContent: View {
                         .padding(12)
                     }
                     .onChange(of: history.selection) { proxy.scrollTo($0) }
-                    .onChange(of: history.items) { _ in proxy.scrollTo(0, anchor: .top) }
                 }
+                .id(history.presentationID)
             }
             Divider()
             Text("↑ ↓  選択     ↵  コピー     esc  閉じる")
