@@ -17,6 +17,30 @@ final class ClipboardFileStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testShortcutSettingsRoundTripAndFallbackPreserveHistory() throws {
+        let url = directory.appendingPathComponent("store.json")
+        let files = ClipboardFileStore(url: url)
+        var store = ClipboardStore()
+        _ = store.ingest(
+            PasteboardSnapshot(text: "Existing clip", types: []),
+            now: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        store.shortcuts.history = .chord([.control, .shift], " ")
+        store.shortcuts.fifo = .doubleTap(.option)
+        try files.save(store)
+        XCTAssertEqual(files.load(), .loaded(store))
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        store.shortcuts = ShortcutSettings()
+        json.removeValue(forKey: "shortcuts")
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        XCTAssertEqual(files.load(), .loaded(store))
+
+        json["shortcuts"] = ["history": "unrecognized format"]
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        XCTAssertEqual(files.load(), .loaded(store))
+    }
+
     func testRoundTripPreservesHistoryQueueModeAndStage() throws {
         let url = directory.appendingPathComponent("store.json")
         let files = ClipboardFileStore(url: url)

@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let fileStore: ClipboardFileStore
     private var store: ClipboardStore
     private var window: NSWindow?
+    private var shortcutSettingsWindow: NSWindow?
+    private lazy var historyPanel: HistoryPanel = {
+        let panel = HistoryPanel()
+        panel.onCopy = { [weak self] in self?.selectHistory($0) }
+        return panel
+    }()
     private lazy var windowState = ClipboardWindowState(snapshot: makeSnapshot())
     private var timer: Timer?
     private var oneShotOverride = false
@@ -38,6 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         persist()
 
+        hotkeys.settings = store.shortcuts
+        hotkeys.onShortcut = { [weak self] action in
+            guard let self, self.shortcutSettingsWindow?.isKeyWindow != true else { return }
+            switch action {
+            case .showHistory: self.showHistory(nil)
+            case .toggleFIFO: self.toggleFIFO(nil)
+            }
+        }
         hotkeys.onPlainCommandVDown = { [weak self] in
             self?.captureCommandV()
         }
@@ -152,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func selectHistory(_ id: UUID) {
+        pollPasteboard()
         guard let item = store.historyItem(id: id) else { return }
         pasteboard.writeInternal(item.text)
         oneShotOverride = store.mode != .normal && store.stagedItem() != nil
@@ -194,6 +209,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         store.isAccessibilityGuideDismissed = dismissed
         persist()
         refreshWindow()
+    }
+
+    @objc private func showHistory(_ sender: Any?) {
+        pollPasteboard()
+        historyPanel.present(store.history)
+    }
+
+    @objc private func toggleFIFO(_ sender: Any?) {
+        selectMode(store.mode.togglingFIFO)
+    }
+
+    @objc private func showShortcutSettings(_ sender: Any?) {
+        if let existing = shortcutSettingsWindow, existing.isVisible {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let settingsWindow = NSWindow(
+            contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        settingsWindow.title = "ショートカット設定"
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentViewController = NSHostingController(rootView: ShortcutSettingsView(
+            settings: store.shortcuts,
+            isTrusted: hotkeys.isTrusted,
+            cancel: { [weak settingsWindow] in settingsWindow?.close() },
+            save: { [weak self, weak settingsWindow] in
+                guard let self else { return false }
+                var updated = self.store
+                updated.shortcuts = $0
+                do {
+                    try self.fileStore.save(updated)
+                } catch {
+                    self.saveFailed = true
+                    self.refreshWindow()
+                    return false
+                }
+                self.store = updated
+                self.saveFailed = false
+                self.hotkeys.settings = updated.shortcuts
+                self.refreshWindow()
+                settingsWindow?.close()
+                return true
+            }
+        ))
+        settingsWindow.center()
+        shortcutSettingsWindow = settingsWindow
+        settingsWindow.makeKeyAndOrderFront(nil)
     }
 
     @objc private func showAccessibilityGuide(_ sender: Any?) {
@@ -291,6 +353,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "履歴パネルを表示", action: #selector(showHistory(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "FIFO を切り替え", action: #selector(toggleFIFO(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "ショートカット設定…", action: #selector(showShortcutSettings(_:)), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
         let guideItem = appMenu.addItem(
             withTitle: "アクセシビリティの案内を表示",
             action: #selector(showAccessibilityGuide(_:)),

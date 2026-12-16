@@ -1,0 +1,155 @@
+import AppKit
+import Carbon.HIToolbox
+import ClipkyuCore
+import SwiftUI
+
+final class HistoryPanel: NSPanel {
+    private let history = HistoryPanelState()
+    var onCopy: ((UUID) -> Void)?
+
+    init() {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 400),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        title = "クリップボード履歴"
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isReleasedWhenClosed = false
+
+        let background = NSVisualEffectView(frame: contentRect(forFrameRect: frame))
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 20
+        background.layer?.masksToBounds = true
+        background.layer?.borderColor = NSColor.separatorColor.cgColor
+        background.layer?.borderWidth = 1
+        contentView = background
+
+        let content = NSHostingView(rootView: HistoryPanelContent(
+            history: history, onChoose: { [weak self] in self?.choose($0) }
+        ))
+        content.frame = background.bounds
+        content.autoresizingMask = [.width, .height]
+        background.addSubview(content)
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    func present(_ items: [ClipItem]) {
+        guard !isVisible else { return }
+        history.items = items
+        history.selection = 0
+        let pointer = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main {
+            let bounds = screen.visibleFrame
+            let width = min(580, bounds.width)
+            let height = min(400, bounds.height)
+            setFrame(NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+                            width: width, height: height), display: true)
+        }
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        switch Int(event.keyCode) {
+        case kVK_DownArrow:
+            history.move(by: 1)
+        case kVK_UpArrow:
+            history.move(by: -1)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if !event.isARepeat, history.items.indices.contains(history.selection) {
+                choose(history.items[history.selection].id)
+            }
+        case kVK_Escape:
+            orderOut(nil)
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        orderOut(nil)
+    }
+
+    private func choose(_ id: UUID) {
+        onCopy?(id)
+        orderOut(nil)
+    }
+}
+
+private final class HistoryPanelState: ObservableObject {
+    @Published var items: [ClipItem] = []
+    @Published var selection = 0
+
+    func move(by offset: Int) {
+        guard !items.isEmpty else { return }
+        selection = min(max(selection + offset, 0), items.count - 1)
+    }
+}
+
+private struct HistoryPanelContent: View {
+    @ObservedObject var history: HistoryPanelState
+    let onChoose: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Label("クリップボード履歴", systemImage: "clipboard")
+                .font(.title2.weight(.semibold))
+                .padding(20)
+                .accessibilityAddTraits(.isHeader)
+            Divider()
+            if history.items.isEmpty {
+                Text("コピーしたテキストがここに表示されます")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(Array(history.items.enumerated()), id: \.element.id) { index, item in
+                                Button {
+                                    onChoose(item.id)
+                                } label: {
+                                    Text(String(item.text.prefix(240)))
+                                        .lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
+                                        .background {
+                                            if index == history.selection {
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .fill(Color.accentColor.opacity(0.24))
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(index == history.selection ? .isSelected : [])
+                                .id(index)
+                            }
+                        }
+                        .padding(12)
+                    }
+                    .onChange(of: history.selection) { proxy.scrollTo($0) }
+                    .onChange(of: history.items) { _ in proxy.scrollTo(0, anchor: .top) }
+                }
+            }
+            Divider()
+            Text("↑ ↓  選択     ↵  コピー     esc  閉じる")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

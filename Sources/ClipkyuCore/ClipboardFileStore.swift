@@ -139,6 +139,20 @@ struct PersistedClipboard: Codable, Equatable {
     var lifo: PasteQueue
     var stagedID: UUID?
     var isAccessibilityGuideDismissed: Bool?
+    var shortcuts: ShortcutSettings?
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        version = try fields.decode(Int.self, forKey: .version)
+        mode = try fields.decode(ClipMode.self, forKey: .mode)
+        maxHistory = try fields.decode(Int.self, forKey: .maxHistory)
+        history = try fields.decode([ClipItem].self, forKey: .history)
+        fifo = try fields.decode(PasteQueue.self, forKey: .fifo)
+        lifo = try fields.decode(PasteQueue.self, forKey: .lifo)
+        stagedID = try fields.decodeIfPresent(UUID.self, forKey: .stagedID)
+        isAccessibilityGuideDismissed = try fields.decodeIfPresent(Bool.self, forKey: .isAccessibilityGuideDismissed)
+        shortcuts = try? fields.decode(ShortcutSettings.self, forKey: .shortcuts)
+    }
 
     init(store: ClipboardStore) {
         version = ClipboardFileStore.currentFileVersion
@@ -149,6 +163,7 @@ struct PersistedClipboard: Codable, Equatable {
         lifo = store.queueState(for: .filo)
         stagedID = store.stagedID
         isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
+        shortcuts = store.shortcuts
     }
 }
 
@@ -163,5 +178,8 @@ extension ClipboardStore {
             stagedID: persisted.stagedID
         )
         isAccessibilityGuideDismissed = persisted.isAccessibilityGuideDismissed ?? false
+        if let shortcuts = persisted.shortcuts, shortcuts.isValid {
+            self.shortcuts = shortcuts
+        }
     }
 }
