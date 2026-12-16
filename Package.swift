@@ -15,6 +15,7 @@ let packageTargets: [Target] = [
         name: "ClipkyuApp",
         dependencies: ["ClipkyuCore"]
     ),
+    .testTarget(name: "ClipkyuAppTests", dependencies: ["ClipkyuApp"]),
     .testTarget(
         name: "ClipkyuCoreTests",
         dependencies: ["ClipkyuCore"]

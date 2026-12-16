@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import ClipkyuCore
 
-/// Observes shortcuts without consuming input, and watches plain ⌘V only in other apps.
+/// Observes modifier taps and watches plain ⌘V only in other apps.
 ///
 /// The destination app pastes on keyDown. That press is classified with the modifiers
 /// held then. The queue advances synchronously on the matching keyUp, including when
@@ -20,9 +20,15 @@ final class HotkeyMonitor {
     ]
     private var monitor: Any?
     private var localMonitor: Any?
+    private let globalShortcuts = GlobalShortcuts()
+    private var inputSourceObserver: NSObjectProtocol?
     private var doubleTap = ModifierDoubleTap()
+    private(set) var unavailableChords: Set<ShortcutAction> = []
     var settings = ShortcutSettings() {
-        didSet { doubleTap.reset() }
+        didSet {
+            doubleTap.reset()
+            registerChords()
+        }
     }
     var onShortcut: ((ShortcutAction) -> Void)?
     private var tracker = PasteHotkeyTracker()
@@ -32,6 +38,16 @@ final class HotkeyMonitor {
     private(set) var isTrusted = false
 
     init() {
+        globalShortcuts.onPress = { [weak self] action in
+            self?.doubleTap.reset()
+            self?.onShortcut?(action)
+        }
+        inputSourceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.registerChords()
+        }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.eventMask) { [weak self] event in
             if let self, let action = self.shortcutAction(for: event) {
                 DispatchQueue.main.async { [weak self] in self?.onShortcut?(action) }
@@ -41,8 +57,13 @@ final class HotkeyMonitor {
     }
 
     deinit {
+        if let inputSourceObserver { DistributedNotificationCenter.default().removeObserver(inputSourceObserver) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         stop()
+    }
+
+    private func registerChords() {
+        unavailableChords = globalShortcuts.register(settings)
     }
 
     func refresh() {
@@ -133,12 +154,7 @@ final class HotkeyMonitor {
             return nil
         }
         doubleTap.reset()
-        guard event.type == .keyDown, !modifiers.isEmpty, !flags.contains(.function) else { return nil }
-        return ShortcutAction.allCases.first {
-            settings.binding(for: $0).matchesKey(
-                event.charactersIgnoringModifiers, modifiers: modifiers, isRepeat: event.isARepeat
-            )
-        }
+        return nil
     }
 
     private func modifier(for keyCode: UInt16) -> ShortcutModifier? {

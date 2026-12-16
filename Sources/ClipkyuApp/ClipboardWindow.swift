@@ -6,6 +6,7 @@ final class ClipboardWindowState: ObservableObject {
     struct Snapshot: Equatable {
         var store: ClipboardStore
         var accessibilityTrusted: Bool
+        var unavailableChords: Set<ShortcutAction>
         var saveFailed: Bool
         var notice: String?
     }
@@ -28,6 +29,7 @@ struct ClipboardWindow: View {
     let setClearsQueueOnExit: (Bool, ClipMode) -> Void
     let selectMaxHistory: (Int) -> Void
     let requestAccess: () -> Void
+    let openShortcutSettings: () -> Void
     let openSettings: () -> Void
     let dismissAccessibilityGuide: () -> Void
 
@@ -119,6 +121,11 @@ struct ClipboardWindow: View {
                 .labelsHidden()
                 .frame(width: 316)
             }
+
+            Button(action: openShortcutSettings) {
+                Label("ショートカット設定", systemImage: "keyboard")
+            }
+            .help("ショートカット設定を開く（⌘,）")
         }
         .padding(.horizontal, 2)
     }

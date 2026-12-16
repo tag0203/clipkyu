@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         hotkeys.settings = store.shortcuts
         hotkeys.onShortcut = { [weak self] action in
-            guard let self, self.shortcutSettingsWindow?.isKeyWindow != true else { return }
+            guard let self, !(NSApp.isActive && self.shortcutSettingsWindow?.isKeyWindow == true) else { return }
             switch action {
             case .showHistory: self.showHistory(nil)
             case .toggleFIFO: self.toggleFIFO(nil)
@@ -232,25 +232,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsWindow.isReleasedWhenClosed = false
         settingsWindow.contentViewController = NSHostingController(rootView: ShortcutSettingsView(
             settings: store.shortcuts,
-            isTrusted: hotkeys.isTrusted,
+            state: windowState,
+            requestAccess: { [weak self] in self?.requestAccess() },
+            openSystemSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
             cancel: { [weak settingsWindow] in settingsWindow?.close() },
             save: { [weak self, weak settingsWindow] in
-                guard let self else { return false }
+                guard let self else { return .writeFailed }
                 var updated = self.store
                 updated.shortcuts = $0
+                self.hotkeys.settings = updated.shortcuts
+                let unavailable = self.hotkeys.unavailableChords
+                guard unavailable.isEmpty else {
+                    self.hotkeys.settings = self.store.shortcuts
+                    self.refreshWindow()
+                    return .unavailable(unavailable)
+                }
                 do {
                     try self.fileStore.save(updated)
                 } catch {
+                    self.hotkeys.settings = self.store.shortcuts
                     self.saveFailed = true
                     self.refreshWindow()
-                    return false
+                    return .writeFailed
                 }
                 self.store = updated
                 self.saveFailed = false
-                self.hotkeys.settings = updated.shortcuts
                 self.refreshWindow()
                 settingsWindow?.close()
-                return true
+                return .saved
             }
         ))
         settingsWindow.center()
@@ -300,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ClipboardWindowState.Snapshot(
             store: store,
             accessibilityTrusted: hotkeys.isTrusted,
+            unavailableChords: hotkeys.unavailableChords,
             saveFailed: saveFailed,
             notice: startupNotice
         )
@@ -319,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             },
             selectMaxHistory: { [weak self] in self?.selectMaxHistory($0) },
             requestAccess: { [weak self] in self?.requestAccess() },
+            openShortcutSettings: { [weak self] in self?.showShortcutSettings(nil) },
             openSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
             dismissAccessibilityGuide: { [weak self] in self?.setAccessibilityGuideDismissed(true) }
         )
