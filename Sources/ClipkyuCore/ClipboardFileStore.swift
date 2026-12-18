@@ -139,6 +139,7 @@ struct PersistedClipboard: Codable, Equatable {
     var lifo: PasteQueue
     var stagedID: UUID?
     var isAccessibilityGuideDismissed: Bool?
+    var ignoreRemoteClipboard: Bool?
     var shortcuts: ShortcutSettings?
 
     init(from decoder: Decoder) throws {
@@ -151,6 +152,7 @@ struct PersistedClipboard: Codable, Equatable {
         lifo = try fields.decode(PasteQueue.self, forKey: .lifo)
         stagedID = try fields.decodeIfPresent(UUID.self, forKey: .stagedID)
         isAccessibilityGuideDismissed = try fields.decodeIfPresent(Bool.self, forKey: .isAccessibilityGuideDismissed)
+        ignoreRemoteClipboard = try? fields.decode(Bool.self, forKey: .ignoreRemoteClipboard)
         shortcuts = try? fields.decode(ShortcutSettings.self, forKey: .shortcuts)
     }
 
@@ -163,6 +165,7 @@ struct PersistedClipboard: Codable, Equatable {
         lifo = store.queueState(for: .filo)
         stagedID = store.stagedID
         isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
+        ignoreRemoteClipboard = store.ignoreRemoteClipboard
         shortcuts = store.shortcuts
     }
 }
@@ -178,6 +181,7 @@ extension ClipboardStore {
             stagedID: persisted.stagedID
         )
         isAccessibilityGuideDismissed = persisted.isAccessibilityGuideDismissed ?? false
+        ignoreRemoteClipboard = persisted.ignoreRemoteClipboard ?? true
         if let shortcuts = persisted.shortcuts, shortcuts.isValid {
             self.shortcuts = shortcuts
         }

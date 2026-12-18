@@ -22,20 +22,24 @@ final class PasteboardController {
         pasteboard.changeCount != lastChangeCount
     }
 
-    func currentString() -> String? {
-        pasteboard.string(forType: .string)
+    /// Check the Universal Clipboard marker before requesting text from another device.
+    func snapshot(ignoreRemote: Bool) -> PasteboardSnapshot? {
+        let count = pasteboard.changeCount
+        guard let types = pasteboard.types,
+              !ignoreRemote || !types.contains(NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")) else {
+            return nil
+        }
+        let text = pasteboard.string(forType: .string)
+        // Discard a read if the clipboard changed between checking types and fetching text.
+        guard pasteboard.changeCount == count else { return nil }
+        return PasteboardSnapshot(text: text, types: types.map(\.rawValue))
     }
 
-    /// Returns a snapshot when `changeCount` moved, including internal writes.
-    /// The core drops internal writes; this object only reports the change.
-    func poll() -> PasteboardSnapshot? {
+    func poll(ignoreRemote: Bool) -> PasteboardSnapshot? {
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return nil }
         lastChangeCount = count
-        return PasteboardSnapshot(
-            text: pasteboard.string(forType: .string),
-            types: (pasteboard.types ?? []).map(\.rawValue)
-        )
+        return snapshot(ignoreRemote: ignoreRemote)
     }
 
     func writeInternal(_ text: String) {

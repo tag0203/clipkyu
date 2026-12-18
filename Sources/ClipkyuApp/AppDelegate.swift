@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func ingestPasteboardChange() -> IngestResult? {
-        guard let snapshot = pasteboard.poll() else { return nil }
+        guard let snapshot = pasteboard.poll(ignoreRemote: store.ignoreRemoteClipboard) else { return nil }
         let result = store.ingest(snapshot)
         guard result.skip == nil else { return nil }
         oneShotOverride = false
@@ -109,13 +109,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func captureCommandV() {
+        guard let snapshot = pasteboard.snapshot(ignoreRemote: store.ignoreRemoteClipboard) else {
+            pendingPaste = nil
+            return
+        }
         let staged = store.stagedItem()
         pendingPaste = QueuePastePolicy.capture(
             changeCount: pasteboard.changeCount,
             mode: store.mode,
             stagedID: staged?.id,
             stagedText: staged?.text,
-            pasteboardText: pasteboard.currentString(),
+            pasteboardText: snapshot.text,
             oneShotOverride: oneShotOverride,
             hasUnobservedChange: pasteboard.hasUnobservedChange
         )
@@ -275,7 +279,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    @objc private func toggleIgnoreRemoteClipboard(_ sender: Any?) {
+        store.ignoreRemoteClipboard.toggle()
+        persist()
+        refreshWindow()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleIgnoreRemoteClipboard(_:)) {
+            menuItem.state = store.ignoreRemoteClipboard ? .on : .off
+            return true
+        }
         guard menuItem.action == #selector(showAccessibilityGuide(_:)) else { return true }
         menuItem.title = hotkeys.isTrusted ? "アクセシビリティ許可済み" : "アクセシビリティの案内を表示"
         return !hotkeys.isTrusted && store.isAccessibilityGuideDismissed
@@ -369,6 +383,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(withTitle: "FIFO を切り替え", action: #selector(toggleFIFO(_:)), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "ショートカット設定…", action: #selector(showShortcutSettings(_:)), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "ほかのデバイスからのコピーを無視",
+            action: #selector(toggleIgnoreRemoteClipboard(_:)),
+            keyEquivalent: ""
+        ).target = self
         let guideItem = appMenu.addItem(
             withTitle: "アクセシビリティの案内を表示",
             action: #selector(showAccessibilityGuide(_:)),

@@ -9,6 +9,7 @@ Windowed clipboard manager for macOS with history and independent FIFO and LIFO 
 - アプリはネットワークに接続しません。解析も、アップデート確認もありません。
 - エンタイトルメントファイルは置いていません。ネットワーククライアント / サーバのエンタイトルメントはありません。
 - 保存先は `~/Library/Application Support/Clipkyu/store.json` だけです。ディレクトリは `0700`、ファイルは `0600` です。
+- 「Clipkyu」メニューの「ほかのデバイスからのコピーを無視」（既定はオン、設定は保存）をオンにすると、ユニバーサルクリップボード経由でほかの端末から届いたコピー（`com.apple.is-remote-clipboard` 付き）を履歴にもキューにも追加しません。ほかのアプリへの貼り付けはそのまま使えます。
 - パスワードマネージャなどが付ける次のペーストボード型が付いたコピーは、履歴にもキューにも入れません。
   - `org.nspasteboard.ConcealedType`
   - `org.nspasteboard.TransientType`
