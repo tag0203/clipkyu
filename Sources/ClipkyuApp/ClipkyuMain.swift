@@ -8,6 +8,10 @@ private final class AppBox {
 @main
 struct ClipkyuMain {
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--check-accessibility"]) {
+            print(AXIsProcessTrusted() ? "allowed" : "denied")
+            return
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let delegate = AppDelegate()
