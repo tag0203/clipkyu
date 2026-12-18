@@ -6,6 +6,8 @@
 	<string>ja</string>
 	<key>CFBundleExecutable</key>
 	<string>Clipkyu</string>
+	<key>CFBundleIconFile</key>
+	<string>Clipkyu.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.clipkyu.Clipkyu</string>
 	<key>CFBundleInfoDictionaryVersion</key>
