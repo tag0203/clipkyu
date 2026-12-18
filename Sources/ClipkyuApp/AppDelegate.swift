@@ -369,53 +369,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func installMainMenu() {
-        let mainMenu = NSMenu()
-        let appItem = mainMenu.addItem(withTitle: "Clipkyu", action: nil, keyEquivalent: "")
-        let appMenu = NSMenu(title: "Clipkyu")
-        appMenu.addItem(
-            withTitle: "Clipkyu について",
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-            keyEquivalent: ""
-        )
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "履歴パネルを表示", action: #selector(showHistory(_:)), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "FIFO を切り替え", action: #selector(toggleFIFO(_:)), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "ショートカット設定…", action: #selector(showShortcutSettings(_:)), keyEquivalent: ",").target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(
-            withTitle: "ほかのデバイスからのコピーを無視",
-            action: #selector(toggleIgnoreRemoteClipboard(_:)),
-            keyEquivalent: ""
-        ).target = self
-        let guideItem = appMenu.addItem(
-            withTitle: "アクセシビリティの案内を表示",
-            action: #selector(showAccessibilityGuide(_:)),
-            keyEquivalent: ""
-        )
-        guideItem.target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(
-            withTitle: "Clipkyu を終了",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        appItem.submenu = appMenu
+    @objc private func showMainWindow(_ sender: Any?) {
+        if let window { revealWindow(window) }
+    }
 
-        let windowItem = mainMenu.addItem(withTitle: "ウィンドウ", action: nil, keyEquivalent: "")
-        let windowMenu = NSMenu(title: "ウィンドウ")
-        windowMenu.addItem(
-            withTitle: "最小化",
-            action: #selector(NSWindow.performMiniaturize(_:)),
-            keyEquivalent: "m"
-        )
-        windowMenu.addItem(
-            withTitle: "閉じる",
-            action: #selector(NSWindow.performClose(_:)),
-            keyEquivalent: "w"
-        )
-        windowItem.submenu = windowMenu
-        NSApp.mainMenu = mainMenu
-        NSApp.windowsMenu = windowMenu
+    @objc private func showClipkyuHelp(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Clipkyu の使い方"
+        alert.informativeText = """
+        履歴
+        「Clipkyu」メニューから履歴パネルを開き、↑ ↓ で選んで Return でコピーします。Esc で閉じます。
+
+        貼り付けキュー
+        FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
+
+        ショートカット
+        ⌘, で履歴パネルと FIFO のキーを設定できます。⌘1 でメインウインドウを再表示できます。
+        """
+        alert.addButton(withTitle: "閉じる")
+        alert.runModal()
+    }
+
+    @MainActor private func installMainMenu() {
+        let menus = MainMenu()
+        let app = menus.app
+        app.addItem(.separator())
+        app.command("ショートカット設定…", #selector(showShortcutSettings(_:)), ",").target = self
+        app.addItem(.separator())
+        app.command("履歴パネルを表示", #selector(showHistory(_:))).target = self
+        app.command("FIFO を切り替え", #selector(toggleFIFO(_:))).target = self
+        app.addItem(.separator())
+        app.command("ほかのデバイスからのコピーを無視", #selector(toggleIgnoreRemoteClipboard(_:))).target = self
+        app.command("アクセシビリティの案内を表示", #selector(showAccessibilityGuide(_:))).target = self
+
+        menus.window.command("メインウインドウを表示", #selector(showMainWindow(_:)), "1").target = self
+        menus.help.command("Clipkyu ヘルプ", #selector(showClipkyuHelp(_:)), "?").target = self
+        menus.install()
     }
 }
