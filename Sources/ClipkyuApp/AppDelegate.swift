@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let fileStore: ClipboardFileStore
     private var store: ClipboardStore
     private var window: NSWindow?
+    private var shortcutSettingsWindow: NSWindow?
+    private lazy var historyPanel: HistoryPanel = {
+        let panel = HistoryPanel()
+        panel.onCopy = { [weak self] in self?.selectHistory($0) }
+        return panel
+    }()
     private lazy var windowState = ClipboardWindowState(snapshot: makeSnapshot())
     private var timer: Timer?
     private var oneShotOverride = false
@@ -38,6 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         persist()
 
+        hotkeys.settings = store.shortcuts
+        hotkeys.onShortcut = { [weak self] action in
+            guard let self, !(NSApp.isActive && self.shortcutSettingsWindow?.isKeyWindow == true) else { return }
+            switch action {
+            case .showHistory: self.showHistory(nil)
+            case .toggleFIFO: self.toggleFIFO(nil)
+            }
+        }
         hotkeys.onPlainCommandVDown = { [weak self] in
             self?.captureCommandV()
         }
@@ -87,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func ingestPasteboardChange() -> IngestResult? {
-        guard let snapshot = pasteboard.poll() else { return nil }
+        guard let snapshot = pasteboard.poll(ignoreRemote: store.ignoreRemoteClipboard) else { return nil }
         let result = store.ingest(snapshot)
         guard result.skip == nil else { return nil }
         oneShotOverride = false
@@ -95,13 +109,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func captureCommandV() {
+        guard let snapshot = pasteboard.snapshot(ignoreRemote: store.ignoreRemoteClipboard) else {
+            pendingPaste = nil
+            return
+        }
         let staged = store.stagedItem()
         pendingPaste = QueuePastePolicy.capture(
             changeCount: pasteboard.changeCount,
             mode: store.mode,
             stagedID: staged?.id,
             stagedText: staged?.text,
-            pasteboardText: pasteboard.currentString(),
+            pasteboardText: snapshot.text,
             oneShotOverride: oneShotOverride,
             hasUnobservedChange: pasteboard.hasUnobservedChange
         )
@@ -152,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func selectHistory(_ id: UUID) {
+        pollPasteboard()
         guard let item = store.historyItem(id: id) else { return }
         pasteboard.writeInternal(item.text)
         oneShotOverride = store.mode != .normal && store.stagedItem() != nil
@@ -196,6 +215,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         refreshWindow()
     }
 
+    @objc private func showHistory(_ sender: Any?) {
+        pollPasteboard()
+        historyPanel.present(store.history)
+    }
+
+    @objc private func toggleFIFO(_ sender: Any?) {
+        selectMode(store.mode.togglingFIFO)
+    }
+
+    @objc private func showShortcutSettings(_ sender: Any?) {
+        if let existing = shortcutSettingsWindow, existing.isVisible {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let settingsWindow = NSWindow(
+            contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        settingsWindow.title = "ショートカット設定"
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentViewController = NSHostingController(rootView: ShortcutSettingsView(
+            settings: store.shortcuts,
+            state: windowState,
+            requestAccess: { [weak self] in self?.requestAccess() },
+            openSystemSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
+            cancel: { [weak settingsWindow] in settingsWindow?.close() },
+            save: { [weak self, weak settingsWindow] in
+                guard let self else { return .writeFailed }
+                var updated = self.store
+                updated.shortcuts = $0
+                self.hotkeys.settings = updated.shortcuts
+                let unavailable = self.hotkeys.unavailableChords
+                guard unavailable.isEmpty else {
+                    self.hotkeys.settings = self.store.shortcuts
+                    self.refreshWindow()
+                    return .unavailable(unavailable)
+                }
+                do {
+                    try self.fileStore.save(updated)
+                } catch {
+                    self.hotkeys.settings = self.store.shortcuts
+                    self.saveFailed = true
+                    self.refreshWindow()
+                    return .writeFailed
+                }
+                self.store = updated
+                self.saveFailed = false
+                self.refreshWindow()
+                settingsWindow?.close()
+                return .saved
+            }
+        ))
+        settingsWindow.center()
+        shortcutSettingsWindow = settingsWindow
+        settingsWindow.makeKeyAndOrderFront(nil)
+    }
+
     @objc private func showAccessibilityGuide(_ sender: Any?) {
         guard !hotkeys.isTrusted else { return }
         setAccessibilityGuideDismissed(false)
@@ -204,7 +279,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    @objc private func toggleIgnoreRemoteClipboard(_ sender: Any?) {
+        store.ignoreRemoteClipboard.toggle()
+        persist()
+        refreshWindow()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleIgnoreRemoteClipboard(_:)) {
+            menuItem.state = store.ignoreRemoteClipboard ? .on : .off
+            return true
+        }
         guard menuItem.action == #selector(showAccessibilityGuide(_:)) else { return true }
         menuItem.title = hotkeys.isTrusted ? "アクセシビリティ許可済み" : "アクセシビリティの案内を表示"
         return !hotkeys.isTrusted && store.isAccessibilityGuideDismissed
@@ -238,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ClipboardWindowState.Snapshot(
             store: store,
             accessibilityTrusted: hotkeys.isTrusted,
+            unavailableChords: hotkeys.unavailableChords,
             saveFailed: saveFailed,
             notice: startupNotice
         )
@@ -257,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             },
             selectMaxHistory: { [weak self] in self?.selectMaxHistory($0) },
             requestAccess: { [weak self] in self?.requestAccess() },
+            openShortcutSettings: { [weak self] in self?.showShortcutSettings(nil) },
             openSettings: { [weak self] in self?.hotkeys.openSystemSettings() },
             dismissAccessibilityGuide: { [weak self] in self?.setAccessibilityGuideDismissed(true) }
         )
@@ -291,6 +378,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "履歴パネルを表示", action: #selector(showHistory(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "FIFO を切り替え", action: #selector(toggleFIFO(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "ショートカット設定…", action: #selector(showShortcutSettings(_:)), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "ほかのデバイスからのコピーを無視",
+            action: #selector(toggleIgnoreRemoteClipboard(_:)),
+            keyEquivalent: ""
+        ).target = self
         let guideItem = appMenu.addItem(
             withTitle: "アクセシビリティの案内を表示",
             action: #selector(showAccessibilityGuide(_:)),
