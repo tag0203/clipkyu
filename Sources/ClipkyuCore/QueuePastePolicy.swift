@@ -4,7 +4,7 @@ import Foundation
 public enum QueuePasteDecision: Equatable, Sendable {
     /// A copy landed that this process has not ingested yet. Record it and do not pop.
     case ingestFirst
-    /// The user picked a history item for a single paste. Do not pop; put the staged item back after.
+    /// The user picked a history item or a snippet for a single paste. Do not pop; put the staged item back after.
     case resumeQueue
     /// The staged queue item was pasted. Remove it and stage the next one.
     case advance

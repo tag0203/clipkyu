@@ -115,6 +115,7 @@ final class ClipboardFileStoreTests: XCTestCase {
             XCTAssertEqual(loaded.queue(in: .fifo).map(\.text), mode == .filo ? [] : ["Saved clip"])
             XCTAssertEqual(loaded.queue(in: .filo).map(\.text), mode == .filo ? ["Saved clip"] : [])
             XCTAssertEqual(loaded.stagedID, mode == .normal ? nil : UUID(uuidString: id))
+            XCTAssertTrue(loaded.snippets.isEmpty)
             XCTAssertFalse(loaded.clearsQueueOnExit(.fifo))
             XCTAssertFalse(loaded.clearsQueueOnExit(.filo))
 
@@ -233,5 +234,77 @@ final class ClipboardFileStoreTests: XCTestCase {
         }
         XCTAssertEqual(loaded.maxHistory, 2)
         XCTAssertEqual(loaded.history.map(\.text), ["n0", "n1"])
+    }
+
+    func testSnippetsRoundTripAndSurviveClearingHistory() throws {
+        let url = directory.appendingPathComponent("store.json")
+        let files = ClipboardFileStore(url: url)
+        var store = ClipboardStore(mode: .fifo, maxHistory: 2)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        for (offset, text) in ["A", "B", "C"].enumerated() {
+            _ = store.ingest(
+                PasteboardSnapshot(text: text, types: ["public.utf8-plain-text"]),
+                now: now.addingTimeInterval(TimeInterval(offset))
+            )
+        }
+        let body = "名前\n部署"
+        let snippet = try XCTUnwrap(store.addSnippet(title: " 署名 ", text: body, now: now))
+        XCTAssertEqual(snippet.title, "署名")
+        XCTAssertEqual(store.history.map(\.text), ["C", "B"])
+
+        try files.save(store)
+        guard case .loaded(let loaded) = files.load() else {
+            return XCTFail("expected snippets to load")
+        }
+        XCTAssertEqual(loaded, store)
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(raw.contains("\"snippets\""))
+        XCTAssertTrue(raw.contains("名前\\n部署"))
+        XCTAssertEqual(loaded.snippets.map(\.text), [body])
+
+        var cleared = loaded
+        cleared.clearHistory()
+        cleared.setMaxHistory(1)
+        try files.save(cleared)
+        guard case .loaded(let afterClear) = ClipboardFileStore(url: url).load() else {
+            return XCTFail("expected a reload after clearing history")
+        }
+        XCTAssertEqual(afterClear, cleared)
+        XCTAssertTrue(afterClear.history.isEmpty)
+        XCTAssertEqual(afterClear.snippets, loaded.snippets)
+        XCTAssertEqual(afterClear.queue, loaded.queue)
+        XCTAssertEqual(afterClear.stagedID, loaded.stagedID)
+        XCTAssertEqual(afterClear.maxHistory, 1)
+    }
+
+    func testMissingOrUnreadableSnippetsDoNotDropHistory() throws {
+        let url = directory.appendingPathComponent("store.json")
+        let files = ClipboardFileStore(url: url)
+        var store = ClipboardStore(mode: .filo)
+        let now = Date(timeIntervalSince1970: 1_700_000_100)
+        _ = store.ingest(PasteboardSnapshot(text: "残る履歴", types: ["public.utf8-plain-text"]), now: now)
+        _ = store.addSnippet(title: "消える読み", text: "本文", now: now)
+        try files.save(store)
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        json.removeValue(forKey: "snippets")
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        guard case .loaded(let missing) = files.load() else {
+            return XCTFail("expected a file without snippets to load")
+        }
+        XCTAssertTrue(missing.snippets.isEmpty)
+        XCTAssertEqual(missing.history.map(\.text), ["残る履歴"])
+        XCTAssertEqual(missing.queue.map(\.text), ["残る履歴"])
+        XCTAssertEqual(missing.mode, .filo)
+
+        json["snippets"] = "not-an-array"
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        guard case .loaded(let unreadable) = files.load() else {
+            return XCTFail("expected a bad snippets field to be ignored")
+        }
+        XCTAssertTrue(unreadable.snippets.isEmpty)
+        XCTAssertEqual(unreadable.history.map(\.text), ["残る履歴"])
+        XCTAssertEqual(unreadable.queue(in: .filo).map(\.text), ["残る履歴"])
+        XCTAssertEqual(unreadable.stagedID, missing.stagedID)
     }
 }
