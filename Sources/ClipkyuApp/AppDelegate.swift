@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var store: ClipboardStore
     private var window: NSWindow?
     private var shortcutSettingsWindow: NSWindow?
+    private var snippetEditor: NSWindow?
+    private let snippetMenu = NSMenu(title: "定型文")
+    private var displayedSnippets: [Snippet] = []
+    private var builtSnippetMenu = false
     private lazy var historyPanel: HistoryPanel = {
         let panel = HistoryPanel()
         panel.onCopy = { [weak self] in self?.selectHistory($0) }
@@ -172,8 +176,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func selectHistory(_ id: UUID) {
         pollPasteboard()
         guard let item = store.historyItem(id: id) else { return }
-        pasteboard.writeInternal(item.text)
-        oneShotOverride = store.mode != .normal && store.stagedItem() != nil
+        pasteChosenText(item.text)
+    }
+
+    private func selectSnippet(_ id: UUID) {
+        pollPasteboard()
+        guard let snippet = store.snippet(id: id) else { return }
+        pasteChosenText(snippet.text)
+    }
+
+    /// Puts chosen history or snippet text on the pasteboard for the next ⌘V.
+    /// The internal marker keeps it out of history and both queues. When a queue
+    /// item is staged, that one paste does not pop the queue, even if the text matches.
+    private func pasteChosenText(_ text: String) {
+        pasteboard.writeInternal(text)
+        oneShotOverride = store.chosenPasteSuspendsQueue
     }
 
     private func clearQueue() {
@@ -195,6 +212,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         store.clearHistory()
         persist()
         refreshWindow()
+    }
+
+    private func deleteSnippet(_ id: UUID) {
+        guard store.snippet(id: id) != nil else { return }
+        store.deleteSnippet(id: id)
+        persist()
+        refreshWindow()
+    }
+
+    @objc private func addSnippet(_ sender: Any?) {
+        presentSnippetEditor(id: nil)
+    }
+
+    @objc private func manageSnippets(_ sender: Any?) {
+        windowState.side = .snippets
+        if let window {
+            revealWindow(window)
+        }
+    }
+
+    @objc private func pasteSnippetFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        selectSnippet(id)
+    }
+
+    private func presentSnippetEditor(id: UUID?) {
+        let existing = id.flatMap { store.snippet(id: $0) }
+        if id != nil && existing == nil { return }
+        snippetEditor?.close()
+        let editor = NSWindow(
+            contentRect: .zero,
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        editor.title = existing == nil ? "定型文を追加" : "定型文を編集"
+        editor.isReleasedWhenClosed = false
+        let confirmTitle = existing == nil ? "追加" : "保存"
+        editor.contentViewController = NSHostingController(rootView: SnippetEditorView(
+            title: existing?.title ?? "",
+            text: existing?.text ?? "",
+            confirmTitle: confirmTitle,
+            cancel: { [weak editor] in editor?.close() },
+            save: { [weak self, weak editor] title, text in
+                guard let self else { return .missing }
+                if text.isEmpty { return .emptyText }
+                let wrote: Bool
+                if let id {
+                    wrote = self.store.updateSnippet(id: id, title: title, text: text) != nil
+                    if !wrote { return .missing }
+                } else {
+                    wrote = self.store.addSnippet(title: title, text: text) != nil
+                    if !wrote { return .emptyText }
+                }
+                self.windowState.side = .snippets
+                self.persist()
+                self.refreshWindow()
+                editor?.close()
+                return .saved
+            }
+        ))
+        editor.contentMinSize = NSSize(width: 460, height: 360)
+        editor.setContentSize(NSSize(width: 480, height: 400))
+        editor.center()
+        snippetEditor = editor
+        editor.makeKeyAndOrderFront(nil)
     }
 
     private func selectMaxHistory(_ value: Int) {
@@ -317,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if snapshot != windowState.snapshot {
             windowState.snapshot = snapshot
         }
+        rebuildSnippetMenu()
     }
 
     private func makeSnapshot() -> ClipboardWindowState.Snapshot {
@@ -337,6 +421,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             copyHistory: { [weak self] in self?.selectHistory($0) },
             deleteHistory: { [weak self] in self?.deleteHistory($0) },
             clearHistory: { [weak self] in self?.clearHistory() },
+            copySnippet: { [weak self] in self?.selectSnippet($0) },
+            editSnippet: { [weak self] in self?.presentSnippetEditor(id: $0) },
+            deleteSnippet: { [weak self] in self?.deleteSnippet($0) },
+            addSnippet: { [weak self] in self?.presentSnippetEditor(id: nil) },
             clearQueue: { [weak self] in self?.clearQueue() },
             setClearsQueueOnExit: { [weak self] enabled, mode in
                 self?.setClearsQueueOnExit(enabled, for: mode)
@@ -380,6 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         履歴
         「Clipkyu」メニューから履歴パネルを開き、↑ ↓ で選んで Return でコピーします。Esc で閉じます。
 
+        定型文
+        メインウインドウの「定型文」、または「Clipkyu › 定型文」から登録します。選ぶとクリップボードに載るので、⌘V で貼り付けます。履歴やキューとは別に保存されます。
+
         貼り付けキュー
         FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
 
@@ -390,6 +481,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         alert.runModal()
     }
 
+    private func rebuildSnippetMenu() {
+        guard !builtSnippetMenu || displayedSnippets != store.snippets else { return }
+        builtSnippetMenu = true
+        displayedSnippets = store.snippets
+        snippetMenu.removeAllItems()
+        if store.snippets.isEmpty {
+            let empty = snippetMenu.addItem(withTitle: "定型文はありません", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+        } else {
+            for snippet in store.snippets {
+                let item = snippetMenu.addItem(
+                    withTitle: snippet.menuLabel,
+                    action: #selector(pasteSnippetFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = snippet.id.uuidString
+                item.toolTip = String(snippet.text.prefix(2000))
+            }
+        }
+        snippetMenu.addItem(.separator())
+        snippetMenu.addItem(withTitle: "定型文を追加…", action: #selector(addSnippet(_:)), keyEquivalent: "")
+            .target = self
+        snippetMenu.addItem(withTitle: "定型文を管理…", action: #selector(manageSnippets(_:)), keyEquivalent: "")
+            .target = self
+    }
+
     @MainActor private func installMainMenu() {
         let menus = MainMenu()
         let app = menus.app
@@ -398,6 +516,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(.separator())
         app.command("履歴パネルを表示", #selector(showHistory(_:))).target = self
         app.command("FIFO を切り替え", #selector(toggleFIFO(_:))).target = self
+        let snippets = NSMenuItem(title: "定型文", action: nil, keyEquivalent: "")
+        snippets.submenu = snippetMenu
+        app.addItem(snippets)
+        rebuildSnippetMenu()
         app.addItem(.separator())
         app.command("ほかのデバイスからのコピーを無視", #selector(toggleIgnoreRemoteClipboard(_:))).target = self
         app.command("アクセシビリティの案内を表示", #selector(showAccessibilityGuide(_:))).target = self

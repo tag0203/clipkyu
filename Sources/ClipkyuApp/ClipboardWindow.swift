@@ -2,6 +2,11 @@ import AppKit
 import ClipkyuCore
 import SwiftUI
 
+enum ClipboardSide: Equatable {
+    case history
+    case snippets
+}
+
 final class ClipboardWindowState: ObservableObject {
     struct Snapshot: Equatable {
         var store: ClipboardStore
@@ -12,6 +17,8 @@ final class ClipboardWindowState: ObservableObject {
     }
 
     @Published var snapshot: Snapshot
+    /// Which list the left pane shows. Not persisted; the menu can switch it.
+    @Published var side: ClipboardSide = .history
 
     init(snapshot: Snapshot) {
         self.snapshot = snapshot
@@ -25,6 +32,10 @@ struct ClipboardWindow: View {
     let copyHistory: (UUID) -> Void
     let deleteHistory: (UUID) -> Void
     let clearHistory: () -> Void
+    let copySnippet: (UUID) -> Void
+    let editSnippet: (UUID) -> Void
+    let deleteSnippet: (UUID) -> Void
+    let addSnippet: () -> Void
     let clearQueue: () -> Void
     let setClearsQueueOnExit: (Bool, ClipMode) -> Void
     let selectMaxHistory: (Int) -> Void
@@ -35,6 +46,7 @@ struct ClipboardWindow: View {
 
     @State private var copiedID: UUID?
     @State private var confirmingClearHistory = false
+    @State private var snippetPendingDelete: Snippet?
     @State private var showingQueueSettings = false
 
     private let rowInset: CGFloat = 12
@@ -56,7 +68,7 @@ struct ClipboardWindow: View {
 
             GeometryReader { bounds in
                 HStack(spacing: 16) {
-                    historyPane
+                    listPane
                         .frame(maxWidth: .infinity)
                     queuePane
                         .frame(width: min(440, max(262, bounds.size.width * 0.38)))
@@ -78,13 +90,6 @@ struct ClipboardWindow: View {
             .ignoresSafeArea()
         }
         .tint(palette.accent)
-        .alert("履歴をすべて削除しますか？", isPresented: $confirmingClearHistory) {
-            Button("キャンセル", role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
-            Button("すべて削除", role: .destructive, action: clearHistory)
-        } message: {
-            Text("削除した履歴は復元できません。")
-        }
         .task(id: copiedID) {
             guard copiedID != nil else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -130,15 +135,45 @@ struct ClipboardWindow: View {
         .padding(.horizontal, 2)
     }
 
-    private var historyPane: some View {
+    private var listPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                sectionTitle("履歴", icon: "clock.arrow.circlepath", count: store.history.count)
+                sectionTitle(
+                    state.side == .history ? "履歴" : "定型文",
+                    icon: state.side == .history ? "clock.arrow.circlepath" : "text.quote",
+                    count: state.side == .history ? store.history.count : store.snippets.count
+                )
                 Spacer(minLength: 8)
-                historyLimitPicker
+                sidePicker
+                if state.side == .history {
+                    historyLimitPicker
+                }
             }
             .padding(16)
 
+            switch state.side {
+            case .history:
+                historyList
+            case .snippets:
+                snippetList
+            }
+        }
+        .background { panelSurface }
+    }
+
+    private var sidePicker: some View {
+        Picker("表示", selection: Binding(get: { state.side }, set: { state.side = $0 })) {
+            Text("履歴").tag(ClipboardSide.history)
+            Text("定型文").tag(ClipboardSide.snippets)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 148)
+        .help("履歴と定型文を切り替える")
+    }
+
+    private var historyList: some View {
+        VStack(spacing: 0) {
             if store.history.isEmpty {
                 emptyState(
                     "履歴は空です",
@@ -152,7 +187,6 @@ struct ClipboardWindow: View {
                     }
                 }
             }
-
             panelFooter {
                 Button {
                     confirmingClearHistory = true
@@ -162,7 +196,125 @@ struct ClipboardWindow: View {
                 .disabled(store.history.isEmpty)
             }
         }
-        .background { panelSurface }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert("履歴をすべて削除しますか？", isPresented: $confirmingClearHistory) {
+            Button("キャンセル", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button("すべて削除", role: .destructive, action: clearHistory)
+        } message: {
+            Text("削除した履歴は復元できません。定型文とキューは残ります。")
+        }
+    }
+
+    private var snippetList: some View {
+        VStack(spacing: 0) {
+            if store.snippets.isEmpty {
+                emptyState(
+                    "定型文はありません",
+                    message: "よく使うテキストを登録すると、メニューから呼び出せます。",
+                    icon: "text.quote"
+                )
+            } else {
+                clipRows {
+                    ForEach(store.snippets) { snippet in
+                        snippetRow(snippet)
+                    }
+                }
+            }
+            panelFooter {
+                Button(action: addSnippet) {
+                    Label("定型文を追加…", systemImage: "plus")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert(
+            "この定型文を削除しますか？",
+            isPresented: Binding(
+                get: { snippetPendingDelete != nil },
+                set: { if !$0 { snippetPendingDelete = nil } }
+            ),
+            presenting: snippetPendingDelete
+        ) { snippet in
+            Button("キャンセル", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button("削除", role: .destructive) {
+                deleteSnippet(snippet.id)
+            }
+        } message: { _ in
+            Text("削除した定型文は復元できません。履歴とキューは変わりません。")
+        }
+    }
+
+    private func snippetRow(_ snippet: Snippet) -> some View {
+        let title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = MenuText.preview(snippet.text, limit: 180)
+        let bodyLabel = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（空白）" : body
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title.isEmpty ? bodyLabel : MenuText.preview(title, limit: 180))
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                if title.isEmpty {
+                    Text(snippet.updatedAt, format: .dateTime.month().day().hour().minute())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: bodyLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .help(Text(verbatim: String(snippet.text.prefix(2000))))
+
+            Spacer(minLength: 4)
+
+            Button {
+                copySnippet(snippet.id)
+                copiedID = snippet.id
+            } label: {
+                Label(
+                    copiedID == snippet.id ? "コピー済み" : "コピー",
+                    systemImage: copiedID == snippet.id ? "checkmark" : "doc.on.doc"
+                )
+                .frame(minWidth: 70)
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .background(palette.accentWash, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(palette.accent)
+            .help(copiedID == snippet.id ? "コピー済み" : "クリップボードにコピー")
+
+            Button {
+                editSnippet(snippet.id)
+            } label: {
+                Label("定型文を編集", systemImage: "pencil")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 28, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.secondary)
+            .help("定型文を編集")
+
+            Button {
+                snippetPendingDelete = snippet
+            } label: {
+                Label("定型文を削除", systemImage: "trash")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 28, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.secondary)
+            .help("定型文を削除")
+        }
+        .buttonStyle(.borderless)
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(palette.row, in: RoundedRectangle(cornerRadius: 11))
     }
 
     private func historyRow(_ item: ClipItem) -> some View {

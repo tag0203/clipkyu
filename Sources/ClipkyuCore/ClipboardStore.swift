@@ -13,13 +13,15 @@ struct PasteQueue: Codable, Equatable, Sendable {
 ///   not text, marked internal, or carries a concealed / transient / auto-generated
 ///   pasteboard type. Consecutive identical history heads collapse into one row.
 /// - In FIFO or LIFO mode that same copy is also appended to the active queue. Each queue
-///   keeps duplicates on purpose, so the same snippet can be pasted twice. Queue
+///   keeps duplicates on purpose, so the same text can be pasted twice. Queue
 ///   items are distinct values from history items.
 /// - Advancing the queue removes only the staged queue item. It does not insert,
 ///   delete, or reorder history.
-/// - Internal writes (staging the next queue item, or copying a history row back
-///   to the pasteboard) are ignored, so putting the next item on the clipboard
-///   cannot create a new history row.
+/// - Internal writes (staging the next queue item, copying a history row, or
+///   copying a registered snippet) are ignored, so putting that text on the
+///   clipboard cannot create a new history row or queue item.
+/// - Registered snippets are a third list. Ingest, history limits, history
+///   deletion, and queue edits never insert, reorder, or remove them.
 ///
 /// FIFO stages the oldest item. LIFO stages the newest item.
 /// Not thread-safe; the app uses it on the main thread.
@@ -42,6 +44,8 @@ public struct ClipboardStore: Equatable, Sendable {
     public var shortcuts = ShortcutSettings()
     /// Newest first.
     public private(set) var history: [ClipItem]
+    /// Registration order. Independent of `history` and both queues.
+    public private(set) var snippets: [Snippet]
     private var queues: [ClipMode: PasteQueue]
     /// The active queue in copy order. Normal mode has no active queue.
     public var queue: [ClipItem] { queue(in: mode) }
@@ -53,7 +57,8 @@ public struct ClipboardStore: Equatable, Sendable {
         maxHistory: Int = ClipboardStore.defaultMaxHistory,
         history: [ClipItem] = [],
         queue: [ClipItem] = [],
-        stagedID: UUID? = nil
+        stagedID: UUID? = nil,
+        snippets: [Snippet] = []
     ) {
         // A single queue from an older store belongs to its saved mode.
         // A save in normal mode did not record which queue mode was used.
@@ -63,7 +68,8 @@ public struct ClipboardStore: Equatable, Sendable {
             history: history,
             fifo: PasteQueue(items: mode == .filo ? [] : queue),
             lifo: PasteQueue(items: mode == .filo ? queue : []),
-            stagedID: stagedID
+            stagedID: stagedID,
+            snippets: snippets
         )
     }
 
@@ -73,11 +79,13 @@ public struct ClipboardStore: Equatable, Sendable {
         history: [ClipItem],
         fifo: PasteQueue,
         lifo: PasteQueue,
-        stagedID: UUID?
+        stagedID: UUID?,
+        snippets: [Snippet] = []
     ) {
         self.mode = mode
         self.maxHistory = max(Self.minimumMaxHistory, maxHistory)
         self.history = history
+        self.snippets = snippets
         queues = [.fifo: fifo, .filo: lifo]
         self.stagedID = stagedID
         trimHistory()
@@ -181,14 +189,60 @@ public struct ClipboardStore: Equatable, Sendable {
         stagedID = nil
     }
 
-    /// Removes only the history row with this identity, preserving the queue and its stage.
+    /// Removes only the history row with this identity, preserving snippets, the queue, and its stage.
     public mutating func deleteHistoryItem(id: UUID) {
         history.removeAll { $0.id == id }
     }
 
-    /// Clears history without changing the queue, mode, or staged item.
+    /// Clears history without changing snippets, the queue, mode, or staged item.
     public mutating func clearHistory() {
         history.removeAll()
+    }
+
+    public func snippet(id: UUID) -> Snippet? {
+        snippets.first { $0.id == id }
+    }
+
+    /// Appends a snippet in registration order. Empty text is rejected and the store is unchanged.
+    /// The title is trimmed; the body is kept as given, including whitespace and newlines.
+    @discardableResult
+    public mutating func addSnippet(title: String, text: String, now: Date = Date()) -> Snippet? {
+        guard !text.isEmpty else { return nil }
+        let snippet = Snippet(
+            title: Self.normalizedSnippetTitle(title),
+            text: text,
+            createdAt: now,
+            updatedAt: now
+        )
+        snippets.append(snippet)
+        return snippet
+    }
+
+    /// Replaces the title and body of an existing snippet without moving it.
+    /// Empty text and an unknown id leave the store unchanged.
+    @discardableResult
+    public mutating func updateSnippet(id: UUID, title: String, text: String, now: Date = Date()) -> Snippet? {
+        guard !text.isEmpty, let index = snippets.firstIndex(where: { $0.id == id }) else { return nil }
+        snippets[index].title = Self.normalizedSnippetTitle(title)
+        snippets[index].text = text
+        snippets[index].updatedAt = now
+        return snippets[index]
+    }
+
+    /// Removes one snippet. An unknown id is a no-op. History and both queues stay as they are.
+    public mutating func deleteSnippet(id: UUID) {
+        snippets.removeAll { $0.id == id }
+    }
+
+    /// True when a history row or snippet placed on the pasteboard should be a one-shot paste.
+    /// The next ⌘V must not pop the queue; the app then writes `stagedItem()` back.
+    /// Nil in normal mode and when the active queue is empty, so those pastes just leave the text.
+    public var chosenPasteSuspendsQueue: Bool {
+        stagedItem() != nil
+    }
+
+    private static func normalizedSnippetTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public mutating func setMaxHistory(_ maxHistory: Int) {
