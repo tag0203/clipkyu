@@ -1,6 +1,6 @@
 # Clipkyu
 
-macOS 向けの個人用クリップボードマネージャです。Windows の Clibor でよく使う「履歴」と、独立した FIFO・LIFO の貼り付けキューを、一つのウィンドウから操作できます。
+macOS 向けの個人用クリップボードマネージャです。Windows の Clibor で個人的によく使う「履歴」と、独立した FIFO・LIFO の貼り付けキューを、一つのウィンドウから操作できます。
 
 Windowed clipboard manager for macOS with history and independent FIFO and LIFO paste queues. Fully local.
 
