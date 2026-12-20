@@ -234,6 +234,16 @@ public struct ClipboardStore: Equatable, Sendable {
         snippets.removeAll { $0.id == id }
     }
 
+    /// Moves one snippet so it ends up at `index` in the new order. The index is clamped.
+    /// Returns false for an unknown id. Menus list snippets in this order.
+    @discardableResult
+    public mutating func moveSnippet(id: UUID, to index: Int) -> Bool {
+        guard let from = snippets.firstIndex(where: { $0.id == id }) else { return false }
+        let snippet = snippets.remove(at: from)
+        snippets.insert(snippet, at: min(max(index, 0), snippets.count))
+        return true
+    }
+
     /// True when a history row or snippet placed on the pasteboard should be a one-shot paste.
     /// The next ⌘V must not pop the queue; the app then writes `stagedItem()` back.
     /// Nil in normal mode and when the active queue is empty, so those pastes just leave the text.

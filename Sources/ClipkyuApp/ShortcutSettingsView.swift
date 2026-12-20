@@ -10,6 +10,7 @@ enum ShortcutSaveResult {
 struct ShortcutSettingsView: View {
     @State private var history: BindingEditor
     @State private var fifo: BindingEditor
+    @State private var snippets: BindingEditor
     @State private var saveFailed = false
     @State private var rejectedChords: Set<ShortcutAction> = []
 
@@ -24,6 +25,7 @@ struct ShortcutSettingsView: View {
          cancel: @escaping () -> Void, save: @escaping (ShortcutSettings) -> ShortcutSaveResult) {
         _history = State(initialValue: BindingEditor(settings.history))
         _fifo = State(initialValue: BindingEditor(settings.fifo))
+        _snippets = State(initialValue: BindingEditor(settings.snippets))
         self.state = state
         self.requestAccess = requestAccess
         self.openSystemSettings = openSystemSettings
@@ -35,15 +37,16 @@ struct ShortcutSettingsView: View {
         var result = ShortcutSettings()
         result.history = history.binding
         result.fifo = fifo.binding
+        result.snippets = snippets.binding
         return result
     }
 
     private var validationMessage: String? {
-        if !settings.history.isValid || !settings.fifo.isValid {
+        if !ShortcutAction.allCases.allSatisfy({ settings.binding(for: $0).isValid }) {
             return "⌃・⌥・⌘ のいずれかを含めてください。⌘V は貼り付けに使われます。"
         }
         if !settings.isValid {
-            return "履歴と FIFO には異なるショートカットを設定してください。"
+            return "履歴、FIFO、定型文には異なるショートカットを設定してください。"
         }
         return nil
     }
@@ -55,6 +58,9 @@ struct ShortcutSettingsView: View {
             Divider()
             editor("FIFO を切り替え", value: $fifo)
             registrationWarning(for: .toggleFIFO)
+            Divider()
+            editor("定型文パネルを表示", value: $snippets)
+            registrationWarning(for: .showSnippets)
 
             if let validationMessage {
                 Text(validationMessage).foregroundStyle(.red)
@@ -62,7 +68,7 @@ struct ShortcutSettingsView: View {
             if saveFailed {
                 Text("設定を保存できませんでした。").foregroundStyle(.red)
             }
-            if !state.snapshot.accessibilityTrusted, history.kind == .doubleTap || fifo.kind == .doubleTap {
+            if !state.snapshot.accessibilityTrusted, [history, fifo, snippets].contains(where: { $0.kind == .doubleTap }) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ほかのアプリで修飾キーを2回押して使うには、アクセシビリティの許可が必要です。")
                         .foregroundStyle(.secondary)
@@ -78,6 +84,7 @@ struct ShortcutSettingsView: View {
                     let defaults = ShortcutSettings()
                     history = BindingEditor(defaults.history)
                     fifo = BindingEditor(defaults.fifo)
+                    snippets = BindingEditor(defaults.snippets)
                 }
                 Spacer()
                 Button("キャンセル", action: cancel).keyboardShortcut(.cancelAction)

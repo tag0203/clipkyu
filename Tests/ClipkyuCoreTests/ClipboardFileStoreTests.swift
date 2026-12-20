@@ -275,6 +275,15 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertEqual(afterClear.queue, loaded.queue)
         XCTAssertEqual(afterClear.stagedID, loaded.stagedID)
         XCTAssertEqual(afterClear.maxHistory, 1)
+
+        var reordered = afterClear
+        let second = try XCTUnwrap(reordered.addSnippet(title: "挨拶", text: "こんにちは", now: now))
+        reordered.moveSnippet(id: second.id, to: 0)
+        try files.save(reordered)
+        guard case .loaded(let afterMove) = ClipboardFileStore(url: url).load() else {
+            return XCTFail("expected a reload after reordering snippets")
+        }
+        XCTAssertEqual(afterMove.snippets.map(\.title), ["挨拶", "署名"])
     }
 
     func testMissingOrUnreadableSnippetsDoNotDropHistory() throws {

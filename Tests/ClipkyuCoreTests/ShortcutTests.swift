@@ -24,6 +24,62 @@ final class ShortcutTests: XCTestCase {
         XCTAssertTrue(settings.isValid)
     }
 
+    func testSnippetBindingDefaultsAndMustDifferFromOthers() {
+        var settings = ShortcutSettings()
+        XCTAssertEqual(settings.snippets, .chord([.control, .option], "s"))
+        XCTAssertEqual(settings.binding(for: .showSnippets), settings.snippets)
+        XCTAssertTrue(settings.isValid)
+
+        settings.snippets = settings.fifo
+        XCTAssertFalse(settings.isValid)
+        settings.snippets = settings.history
+        XCTAssertFalse(settings.isValid)
+        settings.snippets = .chord([.command], "v")
+        XCTAssertFalse(settings.isValid)
+        settings.snippets = .doubleTap(.option)
+        XCTAssertTrue(settings.isValid)
+
+        settings.history = .disabled
+        settings.fifo = .disabled
+        settings.snippets = .disabled
+        XCTAssertTrue(settings.isValid)
+    }
+
+    func testOlderSettingsWithoutSnippetBindingKeepTheirOwnBindings() throws {
+        var older = ShortcutSettings()
+        older.history = .chord([.control, .shift], "h")
+        older.fifo = .doubleTap(.option)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(older)) as? [String: Any])
+        json.removeValue(forKey: "snippets")
+        let decoded = try JSONDecoder().decode(
+            ShortcutSettings.self, from: JSONSerialization.data(withJSONObject: json)
+        )
+        XCTAssertEqual(decoded.history, older.history)
+        XCTAssertEqual(decoded.fifo, older.fifo)
+        XCTAssertEqual(decoded.snippets, ShortcutSettings().snippets)
+        XCTAssertTrue(decoded.isValid)
+    }
+
+    func testOlderSettingsUsingTheSnippetDefaultDisableTheSnippetBinding() throws {
+        var older = ShortcutSettings()
+        older.fifo = ShortcutSettings().snippets
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(older)) as? [String: Any])
+        json.removeValue(forKey: "snippets")
+        let decoded = try JSONDecoder().decode(
+            ShortcutSettings.self, from: JSONSerialization.data(withJSONObject: json)
+        )
+        XCTAssertEqual(decoded.fifo, older.fifo)
+        XCTAssertEqual(decoded.snippets, .disabled)
+        XCTAssertTrue(decoded.isValid)
+    }
+
+    func testSavedSnippetBindingRoundTrips() throws {
+        var settings = ShortcutSettings()
+        settings.snippets = .doubleTap(.shift)
+        let decoded = try JSONDecoder().decode(ShortcutSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded, settings)
+    }
+
     func testDoubleTapFiresOnceOnSecondRelease() {
         var detector = ModifierDoubleTap()
         XCTAssertNil(tap(&detector, at: 0))

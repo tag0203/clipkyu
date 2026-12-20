@@ -11,13 +11,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var store: ClipboardStore
     private var window: NSWindow?
     private var shortcutSettingsWindow: NSWindow?
-    private var snippetEditor: NSWindow?
-    private let snippetMenu = NSMenu(title: "定型文")
-    private var displayedSnippets: [Snippet] = []
-    private var builtSnippetMenu = false
+    private var snippetManager: NSWindow?
+    private let snippetManagerRouter = SnippetManagerRouter()
+    private var snippetMenu: NSMenu?
+    private var displayedSnippets: [Snippet]?
     private lazy var historyPanel: HistoryPanel = {
         let panel = HistoryPanel()
         panel.onCopy = { [weak self] in self?.selectHistory($0) }
+        return panel
+    }()
+    private lazy var snippetPanel: HistoryPanel = {
+        let panel = HistoryPanel(
+            heading: "定型文", icon: "text.quote",
+            emptyMessage: "定型文はまだありません。「定型文 › 定型文を追加…」で登録できます"
+        )
+        panel.onCopy = { [weak self] in self?.selectSnippet($0) }
         return panel
     }()
     private lazy var windowState = ClipboardWindowState(snapshot: makeSnapshot())
@@ -54,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             switch action {
             case .showHistory: self.showHistory(nil)
             case .toggleFIFO: self.toggleFIFO(nil)
+            case .showSnippets: self.showSnippetPanel(nil)
             }
         }
         hotkeys.onPlainCommandVDown = { [weak self] in
@@ -214,22 +223,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         refreshWindow()
     }
 
-    private func deleteSnippet(_ id: UUID) {
-        guard store.snippet(id: id) != nil else { return }
-        store.deleteSnippet(id: id)
+    /// Every snippet change is saved and reflected in the window and the 定型文 menu right away.
+    private func changeSnippets<Result>(_ change: (inout ClipboardStore) -> Result) -> Result {
+        let result = change(&store)
         persist()
         refreshWindow()
+        return result
+    }
+
+    @objc private func showSnippetPanel(_ sender: Any?) {
+        snippetPanel.present(store.snippets.map { snippet in
+            let title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty
+                ? PanelItem(id: snippet.id, text: snippet.text)
+                : PanelItem(id: snippet.id, text: title, detail: MenuText.preview(snippet.text))
+        })
     }
 
     @objc private func addSnippet(_ sender: Any?) {
-        presentSnippetEditor(id: nil)
+        presentSnippetManager(startsNew: true)
     }
 
     @objc private func manageSnippets(_ sender: Any?) {
-        windowState.side = .snippets
-        if let window {
-            revealWindow(window)
-        }
+        presentSnippetManager(startsNew: false)
     }
 
     @objc private func pasteSnippetFromMenu(_ sender: NSMenuItem) {
@@ -237,47 +253,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         selectSnippet(id)
     }
 
-    private func presentSnippetEditor(id: UUID?) {
-        let existing = id.flatMap { store.snippet(id: $0) }
-        if id != nil && existing == nil { return }
-        snippetEditor?.close()
-        let editor = NSWindow(
+    private func presentSnippetManager(startsNew: Bool) {
+        if let existing = snippetManager, existing.isVisible {
+            if startsNew { snippetManagerRouter.newSnippetRequest += 1 }
+            revealWindow(existing)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let manager = NSWindow(
             contentRect: .zero,
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        editor.title = existing == nil ? "定型文を追加" : "定型文を編集"
-        editor.isReleasedWhenClosed = false
-        let confirmTitle = existing == nil ? "追加" : "保存"
-        editor.contentViewController = NSHostingController(rootView: SnippetEditorView(
-            title: existing?.title ?? "",
-            text: existing?.text ?? "",
-            confirmTitle: confirmTitle,
-            cancel: { [weak editor] in editor?.close() },
-            save: { [weak self, weak editor] title, text in
-                guard let self else { return .missing }
-                if text.isEmpty { return .emptyText }
-                let wrote: Bool
-                if let id {
-                    wrote = self.store.updateSnippet(id: id, title: title, text: text) != nil
-                    if !wrote { return .missing }
-                } else {
-                    wrote = self.store.addSnippet(title: title, text: text) != nil
-                    if !wrote { return .emptyText }
-                }
-                self.windowState.side = .snippets
-                self.persist()
-                self.refreshWindow()
-                editor?.close()
-                return .saved
-            }
+        manager.title = "定型文の管理"
+        manager.isReleasedWhenClosed = false
+        manager.contentViewController = NSHostingController(rootView: SnippetManagerView(
+            state: windowState,
+            router: snippetManagerRouter,
+            startsNew: startsNew,
+            actions: SnippetManagerActions(
+                add: { [weak self] title, text in
+                    self?.changeSnippets { $0.addSnippet(title: title, text: text)?.id }
+                },
+                update: { [weak self] id, title, text in
+                    self?.changeSnippets { $0.updateSnippet(id: id, title: title, text: text) != nil } ?? false
+                },
+                delete: { [weak self] id in
+                    self?.changeSnippets { $0.deleteSnippet(id: id) }
+                },
+                move: { [weak self] id, index in
+                    _ = self?.changeSnippets { $0.moveSnippet(id: id, to: index) }
+                },
+                copy: { [weak self] in self?.selectSnippet($0) }
+            )
         ))
-        editor.contentMinSize = NSSize(width: 460, height: 360)
-        editor.setContentSize(NSSize(width: 480, height: 400))
-        editor.center()
-        snippetEditor = editor
-        editor.makeKeyAndOrderFront(nil)
+        manager.contentMinSize = NSSize(width: 680, height: 420)
+        manager.setContentSize(NSSize(width: 760, height: 480))
+        manager.center()
+        snippetManager = manager
+        manager.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func selectMaxHistory(_ value: Int) {
@@ -421,10 +437,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             copyHistory: { [weak self] in self?.selectHistory($0) },
             deleteHistory: { [weak self] in self?.deleteHistory($0) },
             clearHistory: { [weak self] in self?.clearHistory() },
-            copySnippet: { [weak self] in self?.selectSnippet($0) },
-            editSnippet: { [weak self] in self?.presentSnippetEditor(id: $0) },
-            deleteSnippet: { [weak self] in self?.deleteSnippet($0) },
-            addSnippet: { [weak self] in self?.presentSnippetEditor(id: nil) },
             clearQueue: { [weak self] in self?.clearQueue() },
             setClearsQueueOnExit: { [weak self] enabled, mode in
                 self?.setClearsQueueOnExit(enabled, for: mode)
@@ -469,43 +481,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         「Clipkyu」メニューから履歴パネルを開き、↑ ↓ で選んで Return でコピーします。Esc で閉じます。
 
         定型文
-        メインウインドウの「定型文」、または「Clipkyu › 定型文」から登録します。選ぶとクリップボードに載るので、⌘V で貼り付けます。履歴やキューとは別に保存されます。
+        「定型文」メニューの「定型文を追加…」（⌥⌘N）と「定型文の管理…」（⌥⌘S）で登録・編集します。メニューか定型文パネルで選ぶとクリップボードに載るので、⌘V で貼り付けます。履歴やキューとは別に保存されます。
 
         貼り付けキュー
         FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
 
         ショートカット
-        ⌘, で履歴パネルと FIFO のキーを設定できます。⌘1 でメインウインドウを再表示できます。
+        ⌘, で履歴パネル、FIFO、定型文パネルのキーを設定できます。⌘1 でメインウインドウを再表示できます。
         """
         alert.addButton(withTitle: "閉じる")
         alert.runModal()
     }
 
     private func rebuildSnippetMenu() {
-        guard !builtSnippetMenu || displayedSnippets != store.snippets else { return }
-        builtSnippetMenu = true
+        guard let snippetMenu, displayedSnippets != store.snippets else { return }
         displayedSnippets = store.snippets
-        snippetMenu.removeAllItems()
-        if store.snippets.isEmpty {
-            let empty = snippetMenu.addItem(withTitle: "定型文はありません", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-        } else {
-            for snippet in store.snippets {
-                let item = snippetMenu.addItem(
-                    withTitle: snippet.menuLabel,
-                    action: #selector(pasteSnippetFromMenu(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = snippet.id.uuidString
-                item.toolTip = String(snippet.text.prefix(2000))
-            }
-        }
-        snippetMenu.addItem(.separator())
-        snippetMenu.addItem(withTitle: "定型文を追加…", action: #selector(addSnippet(_:)), keyEquivalent: "")
-            .target = self
-        snippetMenu.addItem(withTitle: "定型文を管理…", action: #selector(manageSnippets(_:)), keyEquivalent: "")
-            .target = self
+        snippetMenu.fillSnippets(store.snippets, commands: SnippetMenuCommands(
+            showPanel: #selector(showSnippetPanel(_:)),
+            paste: #selector(pasteSnippetFromMenu(_:)),
+            add: #selector(addSnippet(_:)),
+            manage: #selector(manageSnippets(_:))
+        ), target: self)
     }
 
     @MainActor private func installMainMenu() {
@@ -516,9 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(.separator())
         app.command("履歴パネルを表示", #selector(showHistory(_:))).target = self
         app.command("FIFO を切り替え", #selector(toggleFIFO(_:))).target = self
-        let snippets = NSMenuItem(title: "定型文", action: nil, keyEquivalent: "")
-        snippets.submenu = snippetMenu
-        app.addItem(snippets)
+        snippetMenu = menus.snippets
         rebuildSnippetMenu()
         app.addItem(.separator())
         app.command("ほかのデバイスからのコピーを無視", #selector(toggleIgnoreRemoteClipboard(_:))).target = self

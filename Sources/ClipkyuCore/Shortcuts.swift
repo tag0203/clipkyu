@@ -35,23 +35,40 @@ public enum ShortcutBinding: Codable, Equatable, Sendable {
 }
 
 public enum ShortcutAction: CaseIterable, Sendable {
-    case showHistory, toggleFIFO
+    case showHistory, toggleFIFO, showSnippets
 }
 
 public struct ShortcutSettings: Codable, Equatable, Sendable {
     public var history: ShortcutBinding = .doubleTap(.control)
     public var fifo: ShortcutBinding = .chord([.control, .option], "f")
+    public var snippets: ShortcutBinding = .chord([.control, .option], "s")
 
     public init() {}
 
+    /// Keys missing from older saves take their defaults, so adding an action keeps existing bindings.
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = ShortcutSettings()
+        history = try fields.decodeIfPresent(ShortcutBinding.self, forKey: .history) ?? defaults.history
+        fifo = try fields.decodeIfPresent(ShortcutBinding.self, forKey: .fifo) ?? defaults.fifo
+        snippets = try fields.decodeIfPresent(ShortcutBinding.self, forKey: .snippets) ?? defaults.snippets
+        if !isValid, snippets != .disabled {
+            snippets = .disabled
+        }
+    }
+
     public var isValid: Bool {
-        history.isValid && fifo.isValid && (history == .disabled || history != fifo)
+        let bindings = ShortcutAction.allCases.map(binding(for:))
+        let enabled = bindings.filter { $0 != .disabled }
+        return bindings.allSatisfy(\.isValid)
+            && enabled.indices.allSatisfy { index in !enabled[..<index].contains(enabled[index]) }
     }
 
     public func binding(for action: ShortcutAction) -> ShortcutBinding {
         switch action {
         case .showHistory: return history
         case .toggleFIFO: return fifo
+        case .showSnippets: return snippets
         }
     }
 }

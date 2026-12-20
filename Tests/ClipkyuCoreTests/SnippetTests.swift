@@ -46,6 +46,32 @@ final class SnippetTests: XCTestCase {
         XCTAssertEqual(store.snippets.map(\.id), [first!.id, third!.id])
     }
 
+    func testMoveReordersOnlySnippets() {
+        var store = populatedFIFOStore()
+        let ids = ["A", "B", "C", "D"].map { store.addSnippet(title: $0, text: $0, now: now)!.id }
+        let history = store.history
+        let queue = store.queue
+        let updatedAt = store.snippets.map(\.updatedAt)
+
+        XCTAssertTrue(store.moveSnippet(id: ids[0], to: 2))
+        XCTAssertEqual(store.snippets.map(\.title), ["B", "C", "A", "D"])
+        XCTAssertTrue(store.moveSnippet(id: ids[3], to: 0))
+        XCTAssertEqual(store.snippets.map(\.title), ["D", "B", "C", "A"])
+        XCTAssertTrue(store.moveSnippet(id: ids[1], to: 99))
+        XCTAssertEqual(store.snippets.map(\.title), ["D", "C", "A", "B"])
+        XCTAssertTrue(store.moveSnippet(id: ids[1], to: -3))
+        XCTAssertEqual(store.snippets.map(\.title), ["B", "D", "C", "A"])
+        XCTAssertTrue(store.moveSnippet(id: ids[2], to: 2))
+        XCTAssertEqual(store.snippets.map(\.title), ["B", "D", "C", "A"])
+
+        let before = store
+        XCTAssertFalse(store.moveSnippet(id: UUID(), to: 0))
+        XCTAssertEqual(store, before)
+        XCTAssertEqual(store.history, history)
+        XCTAssertEqual(store.queue, queue)
+        XCTAssertEqual(Set(store.snippets.map(\.updatedAt)), Set(updatedAt))
+    }
+
     func testRejectedEditsLeaveTheStoreUntouched() {
         var store = populatedFIFOStore()
         let kept = store.addSnippet(title: "残す", text: "本文", now: now)!
