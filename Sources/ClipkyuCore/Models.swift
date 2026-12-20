@@ -24,6 +24,42 @@ public struct ClipItem: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// A registered plain-text snippet (定型文). Distinct from history and from both queues:
+/// history limits and history deletion do not remove it, and choosing it does not enqueue it.
+public struct Snippet: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    /// Display name. Empty means menus and lists fall back to a preview of `text`.
+    public var title: String
+    /// Stored exactly as registered, including leading whitespace and newlines.
+    public var text: String
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        title: String = "",
+        text: String,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.text = text
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    /// Single-line menu title. A non-empty title wins; otherwise the body is previewed.
+    public var menuLabel: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preview = MenuText.preview(name.isEmpty ? text : name)
+        if preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "（空白）"
+        }
+        return preview
+    }
+}
+
 /// A plain-text reading of the general pasteboard, with the type names the
 /// source app declared. The app target builds this; the core decides what to do.
 public struct PasteboardSnapshot: Equatable, Sendable {

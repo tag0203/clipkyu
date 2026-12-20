@@ -83,7 +83,7 @@ struct ClipboardWindow: View {
                 .keyboardShortcut(.defaultAction)
             Button("すべて削除", role: .destructive, action: clearHistory)
         } message: {
-            Text("削除した履歴は復元できません。")
+            Text("削除した履歴は復元できません。定型文とキューは残ります。")
         }
         .task(id: copiedID) {
             guard copiedID != nil else { return }

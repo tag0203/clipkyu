@@ -3,16 +3,25 @@ import Carbon.HIToolbox
 import ClipkyuCore
 import SwiftUI
 
+struct PanelItem: Equatable, Identifiable {
+    let id: UUID
+    let text: String
+    var detail: String?
+}
+
+/// Floating chooser used for history and for registered snippets.
 final class HistoryPanel: NSPanel {
-    private let history = HistoryPanelState()
+    private let history: HistoryPanelState
     var onCopy: ((UUID) -> Void)?
 
-    init() {
+    init(heading: String = "クリップボード履歴", icon: String = "clipboard",
+         emptyMessage: String = "コピーしたテキストがここに表示されます") {
+        history = HistoryPanelState(heading: heading, icon: icon, emptyMessage: emptyMessage)
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 580, height: 400),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
-        title = "クリップボード履歴"
+        title = heading
         isFloatingPanel = true
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -43,6 +52,10 @@ final class HistoryPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     func present(_ items: [ClipItem]) {
+        present(items.map { PanelItem(id: $0.id, text: $0.text) })
+    }
+
+    func present(_ items: [PanelItem]) {
         guard !isVisible else { return }
         history.items = items
         history.selection = 0
@@ -89,9 +102,18 @@ final class HistoryPanel: NSPanel {
 }
 
 private final class HistoryPanelState: ObservableObject {
-    @Published var items: [ClipItem] = []
+    let heading: String
+    let icon: String
+    let emptyMessage: String
+    @Published var items: [PanelItem] = []
     @Published var selection = 0
     @Published var presentationID = 0
+
+    init(heading: String, icon: String, emptyMessage: String) {
+        self.heading = heading
+        self.icon = icon
+        self.emptyMessage = emptyMessage
+    }
 
     func move(by offset: Int) {
         guard !items.isEmpty else { return }
@@ -105,13 +127,13 @@ private struct HistoryPanelContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("クリップボード履歴", systemImage: "clipboard")
+            Label(history.heading, systemImage: history.icon)
                 .font(.title2.weight(.semibold))
                 .padding(20)
                 .accessibilityAddTraits(.isHeader)
             Divider()
             if history.items.isEmpty {
-                Text("コピーしたテキストがここに表示されます")
+                Text(history.emptyMessage)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -122,18 +144,26 @@ private struct HistoryPanelContent: View {
                                 Button {
                                     onChoose(item.id)
                                 } label: {
-                                    Text(String(item.text.prefix(240)))
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 9)
-                                        .background {
-                                            if index == history.selection {
-                                                RoundedRectangle(cornerRadius: 8)
-                                                    .fill(Color.accentColor.opacity(0.24))
-                                            }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(String(item.text.prefix(240)))
+                                            .lineLimit(2)
+                                        if let detail = item.detail {
+                                            Text(detail)
+                                                .font(.callout)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
                                         }
-                                        .contentShape(Rectangle())
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background {
+                                        if index == history.selection {
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .fill(Color.accentColor.opacity(0.24))
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(index == history.selection ? .isSelected : [])

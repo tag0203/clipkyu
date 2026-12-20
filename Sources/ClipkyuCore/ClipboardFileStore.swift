@@ -9,6 +9,8 @@ public enum LoadOutcome: Equatable, Sendable {
 
 /// JSON file in Application Support. Local only; permissions are owner-read/write.
 public struct ClipboardFileStore {
+    /// Version 2 also stores `snippets`. The key is optional so files written
+    /// before registered snippets still load; a missing or unreadable value means none.
     public static let currentFileVersion = 2
 
     public let url: URL
@@ -141,6 +143,8 @@ struct PersistedClipboard: Codable, Equatable {
     var isAccessibilityGuideDismissed: Bool?
     var ignoreRemoteClipboard: Bool?
     var shortcuts: ShortcutSettings?
+    /// Missing from saves written before snippets existed. Empty when the field is absent or unreadable.
+    var snippets: [Snippet]
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -154,6 +158,8 @@ struct PersistedClipboard: Codable, Equatable {
         isAccessibilityGuideDismissed = try fields.decodeIfPresent(Bool.self, forKey: .isAccessibilityGuideDismissed)
         ignoreRemoteClipboard = try? fields.decode(Bool.self, forKey: .ignoreRemoteClipboard)
         shortcuts = try? fields.decode(ShortcutSettings.self, forKey: .shortcuts)
+        // A bad snippets value must not quarantine history and the queues.
+        snippets = (try? fields.decode([Snippet].self, forKey: .snippets)) ?? []
     }
 
     init(store: ClipboardStore) {
@@ -167,6 +173,7 @@ struct PersistedClipboard: Codable, Equatable {
         isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
         ignoreRemoteClipboard = store.ignoreRemoteClipboard
         shortcuts = store.shortcuts
+        snippets = store.snippets
     }
 }
 
@@ -178,7 +185,8 @@ extension ClipboardStore {
             history: persisted.history,
             fifo: persisted.fifo,
             lifo: persisted.lifo,
-            stagedID: persisted.stagedID
+            stagedID: persisted.stagedID,
+            snippets: persisted.snippets
         )
         isAccessibilityGuideDismissed = persisted.isAccessibilityGuideDismissed ?? false
         ignoreRemoteClipboard = persisted.ignoreRemoteClipboard ?? true

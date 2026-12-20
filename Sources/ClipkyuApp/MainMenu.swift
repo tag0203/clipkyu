@@ -1,4 +1,5 @@
 import AppKit
+import ClipkyuCore
 
 extension NSMenu {
     @discardableResult
@@ -14,12 +15,39 @@ extension NSMenu {
     fileprivate func submenu(_ menu: NSMenu) {
         addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu
     }
+
+    /// Replaces the 定型文 menu. Each snippet item carries its id string as `representedObject`.
+    func fillSnippets(_ snippets: [Snippet], commands: SnippetMenuCommands, target: AnyObject?) {
+        removeAllItems()
+        command("定型文パネルを表示", commands.showPanel).target = target
+        addItem(.separator())
+        if snippets.isEmpty {
+            addItem(withTitle: "定型文はありません", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for snippet in snippets {
+            let item = command(snippet.menuLabel, commands.paste)
+            item.target = target
+            item.representedObject = snippet.id.uuidString
+            item.toolTip = String(snippet.text.prefix(2000))
+        }
+        addItem(.separator())
+        command("定型文を追加…", commands.add, "n", [.option, .command]).target = target
+        command("定型文の管理…", commands.manage, "s", [.option, .command]).target = target
+    }
+}
+
+struct SnippetMenuCommands {
+    let showPanel: Selector
+    let paste: Selector
+    let add: Selector
+    let manage: Selector
 }
 
 @MainActor
 struct MainMenu {
     let bar = NSMenu()
     let app = NSMenu(title: "Clipkyu")
+    let snippets = NSMenu(title: "定型文")
     let window = NSMenu(title: "ウインドウ")
     let help = NSMenu(title: "ヘルプ")
     private let services = NSMenu(title: "サービス")
@@ -44,6 +72,9 @@ struct MainMenu {
         edit.command("すべてを選択", #selector(NSResponder.selectAll(_:)), "a")
         edit.addItem(.separator())
         edit.command("絵文字と記号", #selector(NSApplication.orderFrontCharacterPalette(_:)))
+
+        // Kept apart from the history and queue commands; the app delegate fills it.
+        bar.submenu(snippets)
 
         let view = NSMenu(title: "表示")
         bar.submenu(view)

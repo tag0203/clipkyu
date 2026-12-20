@@ -3,7 +3,7 @@ import ClipkyuCore
 import SwiftUI
 import os
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private let log = Logger(subsystem: "app.clipkyu.Clipkyu", category: "app")
     private let pasteboard = PasteboardController()
     private let hotkeys = HotkeyMonitor()
@@ -11,9 +11,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var store: ClipboardStore
     private var window: NSWindow?
     private var shortcutSettingsWindow: NSWindow?
+    private var snippetManager: NSWindow?
+    private let snippetManagerRouter = SnippetManagerRouter()
+    private var snippetMenu: NSMenu?
+    private var displayedSnippets: [Snippet]?
     private lazy var historyPanel: HistoryPanel = {
         let panel = HistoryPanel()
         panel.onCopy = { [weak self] in self?.selectHistory($0) }
+        return panel
+    }()
+    private lazy var snippetPanel: HistoryPanel = {
+        let panel = HistoryPanel(
+            heading: "定型文", icon: "text.quote",
+            emptyMessage: "定型文はまだありません。「定型文 › 定型文を追加…」で登録できます"
+        )
+        panel.onCopy = { [weak self] in self?.selectSnippet($0) }
         return panel
     }()
     private lazy var windowState = ClipboardWindowState(snapshot: makeSnapshot())
@@ -50,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             switch action {
             case .showHistory: self.showHistory(nil)
             case .toggleFIFO: self.toggleFIFO(nil)
+            case .showSnippets: self.showSnippetPanel(nil)
             }
         }
         hotkeys.onPlainCommandVDown = { [weak self] in
@@ -72,6 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let window, !window.isVisible || window.isMiniaturized else { return true }
         revealWindow(window)
         return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard snippetManagerRouter.isDirty else { return .terminateNow }
+        if let manager = snippetManager {
+            revealWindow(manager)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        snippetManagerRouter.requestConfirmation(for: .terminate)
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -172,8 +195,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func selectHistory(_ id: UUID) {
         pollPasteboard()
         guard let item = store.historyItem(id: id) else { return }
-        pasteboard.writeInternal(item.text)
-        oneShotOverride = store.mode != .normal && store.stagedItem() != nil
+        pasteChosenText(item.text)
+    }
+
+    private func selectSnippet(_ id: UUID) {
+        pollPasteboard()
+        guard let snippet = store.snippet(id: id) else { return }
+        pasteChosenText(snippet.text)
+    }
+
+    /// Puts chosen history or snippet text on the pasteboard for the next ⌘V.
+    /// The internal marker keeps it out of history and both queues. When a queue
+    /// item is staged, that one paste does not pop the queue, even if the text matches.
+    private func pasteChosenText(_ text: String) {
+        pasteboard.writeInternal(text)
+        oneShotOverride = store.chosenPasteSuspendsQueue
     }
 
     private func clearQueue() {
@@ -195,6 +231,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         store.clearHistory()
         persist()
         refreshWindow()
+    }
+
+    /// Applies a snippet mutation, writes `store.json`, and refreshes the UI.
+    /// Returns the mutation result together with whether the file write succeeded.
+    private func changeSnippets<Result>(_ change: (inout ClipboardStore) -> Result) -> (Result, wrote: Bool) {
+        let result = change(&store)
+        persist()
+        refreshWindow()
+        return (result, !saveFailed)
+    }
+
+    private func saveSnippet(_ change: (inout ClipboardStore) -> UUID?) -> SnippetSaveOutcome {
+        let before = store
+        guard let id = change(&store) else {
+            store = before
+            return .rejected
+        }
+        persist()
+        if saveFailed {
+            // Keep the draft dirty: roll back the in-memory edit the file never received.
+            store = before
+            refreshWindow()
+            return .writeFailed
+        }
+        refreshWindow()
+        return .saved(id)
+    }
+
+    @objc private func showSnippetPanel(_ sender: Any?) {
+        snippetPanel.present(store.snippets.map { snippet in
+            let title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty
+                ? PanelItem(id: snippet.id, text: snippet.text)
+                : PanelItem(id: snippet.id, text: title, detail: MenuText.preview(snippet.text))
+        })
+    }
+
+    @objc private func addSnippet(_ sender: Any?) {
+        presentSnippetManager(startsNew: true)
+    }
+
+    @objc private func manageSnippets(_ sender: Any?) {
+        presentSnippetManager(startsNew: false)
+    }
+
+    @objc private func pasteSnippetFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        selectSnippet(id)
+    }
+
+    private func presentSnippetManager(startsNew: Bool) {
+        if let existing = snippetManager, existing.isVisible {
+            if startsNew { snippetManagerRouter.newSnippetRequest += 1 }
+            revealWindow(existing)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let manager = NSWindow(
+            contentRect: .zero,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        manager.title = "定型文の管理"
+        manager.isReleasedWhenClosed = false
+        manager.delegate = self
+        manager.contentViewController = NSHostingController(rootView: SnippetManagerView(
+            state: windowState,
+            router: snippetManagerRouter,
+            startsNew: startsNew,
+            actions: SnippetManagerActions(
+                add: { [weak self] title, text in
+                    self?.saveSnippet { $0.addSnippet(title: title, text: text)?.id } ?? .writeFailed
+                },
+                update: { [weak self] id, title, text in
+                    self?.saveSnippet { $0.updateSnippet(id: id, title: title, text: text)?.id } ?? .writeFailed
+                },
+                delete: { [weak self] id in
+                    _ = self?.changeSnippets { $0.deleteSnippet(id: id) }
+                },
+                move: { [weak self] id, index in
+                    _ = self?.changeSnippets { $0.moveSnippet(id: id, to: index) }
+                },
+                copy: { [weak self] in self?.selectSnippet($0) }
+            ),
+            // `close()` skips `windowShouldClose`, so a confirmed save/discard can close directly.
+            requestClose: { [weak manager] in manager?.close() }
+        ))
+        manager.contentMinSize = NSSize(width: 680, height: 420)
+        manager.setContentSize(NSSize(width: 760, height: 480))
+        manager.center()
+        snippetManager = manager
+        manager.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === snippetManager else { return true }
+        guard snippetManagerRouter.isDirty else { return true }
+        snippetManagerRouter.requestConfirmation(for: .close)
+        return false
     }
 
     private func selectMaxHistory(_ value: Int) {
@@ -317,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if snapshot != windowState.snapshot {
             windowState.snapshot = snapshot
         }
+        rebuildSnippetMenu()
     }
 
     private func makeSnapshot() -> ClipboardWindowState.Snapshot {
@@ -380,14 +518,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         履歴
         「Clipkyu」メニューから履歴パネルを開き、↑ ↓ で選んで Return でコピーします。Esc で閉じます。
 
+        定型文
+        「定型文」メニューの「定型文を追加…」（⌥⌘N）と「定型文の管理…」（⌥⌘S）で登録・編集します。メニューか定型文パネルで選ぶとクリップボードに載るので、⌘V で貼り付けます。履歴やキューとは別に保存されます。
+
         貼り付けキュー
         FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
 
         ショートカット
-        ⌘, で履歴パネルと FIFO のキーを設定できます。⌘1 でメインウインドウを再表示できます。
+        ⌘, で履歴パネル、FIFO、定型文パネルのキーを設定できます。⌘1 でメインウインドウを再表示できます。
         """
         alert.addButton(withTitle: "閉じる")
         alert.runModal()
+    }
+
+    private func rebuildSnippetMenu() {
+        guard let snippetMenu, displayedSnippets != store.snippets else { return }
+        displayedSnippets = store.snippets
+        snippetMenu.fillSnippets(store.snippets, commands: SnippetMenuCommands(
+            showPanel: #selector(showSnippetPanel(_:)),
+            paste: #selector(pasteSnippetFromMenu(_:)),
+            add: #selector(addSnippet(_:)),
+            manage: #selector(manageSnippets(_:))
+        ), target: self)
     }
 
     @MainActor private func installMainMenu() {
@@ -398,6 +550,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(.separator())
         app.command("履歴パネルを表示", #selector(showHistory(_:))).target = self
         app.command("FIFO を切り替え", #selector(toggleFIFO(_:))).target = self
+        snippetMenu = menus.snippets
+        rebuildSnippetMenu()
         app.addItem(.separator())
         app.command("ほかのデバイスからのコピーを無視", #selector(toggleIgnoreRemoteClipboard(_:))).target = self
         app.command("アクセシビリティの案内を表示", #selector(showAccessibilityGuide(_:))).target = self
