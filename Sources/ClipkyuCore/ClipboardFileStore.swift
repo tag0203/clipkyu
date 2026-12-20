@@ -46,6 +46,8 @@ private struct Settings: Codable, Equatable {
         return settings
     }
 
+    init() {}
+
     init(_ store: ClipboardStore) {
         maxHistory = store.maxHistory
         isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
@@ -124,7 +126,7 @@ public final class ClipboardFileStore {
         } catch {
             notices.append("snippets.json を読み込めないため、定型文の保存を停止しました。")
         }
-        var settings = Settings(ClipboardStore())
+        var settings = Settings()
         do {
             if let bytes = try read("settings.json") {
                 settings = try decoder.decode(Settings.self, from: bytes)
@@ -138,8 +140,11 @@ public final class ClipboardFileStore {
             notices.append("設定を読み込めないため、設定の保存を停止しました。")
         }
         let h = lastHistory ?? History()
+        // ClipboardStore trims immediately. Only a valid, explicit limit may shrink saved history.
+        let limit = settings.maxHistory.flatMap { $0 >= ClipboardStore.minimumMaxHistory ? $0 : nil }
+            ?? max(ClipboardStore.defaultMaxHistory, h.history.count)
         var store = ClipboardStore(
-            mode: h.mode, maxHistory: settings.maxHistory ?? ClipboardStore.defaultMaxHistory,
+            mode: h.mode, maxHistory: limit,
             history: h.history,
             fifo: PasteQueue(items: h.fifo, clearsOnExit: settings.clearFIFO ?? false),
             lifo: PasteQueue(items: h.lifo, clearsOnExit: settings.clearLIFO ?? false),
@@ -148,6 +153,8 @@ public final class ClipboardFileStore {
         store.isAccessibilityGuideDismissed = settings.isAccessibilityGuideDismissed ?? false
         store.ignoreRemoteClipboard = settings.ignoreRemoteClipboard ?? true
         if let shortcuts = settings.shortcuts, shortcuts.isValid { store.shortcuts = shortcuts }
+        // The recovery limit is not a user edit. Allow unrelated saves while settings are unreadable.
+        if !settingsReadable { lastSettings = Settings(store) }
         return store
     }
 
@@ -178,7 +185,7 @@ public final class ClipboardFileStore {
         if settingsReadable && settings != lastSettings {
             try write(encoder.encode(settings), to: "settings.json")
             lastSettings = settings
-        } else if !settingsReadable && settings != Settings(ClipboardStore()) {
+        } else if !settingsReadable && settings != lastSettings {
             throw CocoaError(.fileReadCorruptFile)
         }
         if snippetsReadable && store.snippets != lastSnippets {

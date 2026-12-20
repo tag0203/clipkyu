@@ -116,11 +116,43 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url("store.json.corrupt-other")), legacy)
     }
 
+    func testUnavailableLimitPreservesHistoryAcrossStartupSaveAndRecovery() throws {
+        var store = files.load()
+        store.setMaxHistory(100)
+        for index in 0..<80 {
+            _ = store.ingest(PasteboardSnapshot(text: "clip \(index)", types: []))
+        }
+        try files.save(store)
+        let settingsURL = url("settings.json")
+        let original = try Data(contentsOf: settingsURL)
+        let history = try Data(contentsOf: url("history.enc"))
+
+        let cases: [String?] = [nil, "{", "{}", #"{"maxHistory":0}"#, #"{"maxHistory":"bad"}"#]
+        for contents in cases {
+            if let contents {
+                try Data(contents.utf8).write(to: settingsURL)
+            } else {
+                try FileManager.default.removeItem(at: settingsURL)
+            }
+            let loaded = files.load()
+            XCTAssertEqual(loaded.history.count, 80, contents ?? "missing")
+            try files.save(loaded)
+            XCTAssertEqual(try Data(contentsOf: url("history.enc")), history)
+            if let contents, !files.notices.isEmpty {
+                XCTAssertEqual(try Data(contentsOf: settingsURL), Data(contents.utf8))
+            }
+            try original.write(to: settingsURL)
+            XCTAssertEqual(files.load().history, store.history)
+        }
+    }
+
     func testSmallerSharedLimitTrimsLoadedHistory() throws {
         var store = files.load()
         for text in ["one", "two"] { _ = store.ingest(PasteboardSnapshot(text: text, types: [])) }
         try files.save(store)
         try Data(#"{"maxHistory":1}"#.utf8).write(to: url("settings.json"))
+        let loaded = files.load()
+        try files.save(loaded)
         XCTAssertEqual(files.load().history.map(\.text), ["two"])
     }
 
