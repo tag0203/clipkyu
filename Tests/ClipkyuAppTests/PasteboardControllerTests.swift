@@ -3,6 +3,18 @@ import XCTest
 @testable import ClipkyuApp
 
 final class PasteboardControllerTests: XCTestCase {
+    func testLocalQueueAndShareableSnippetWritesKeepInternalMarker() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = PasteboardController(pasteboard: board)
+        for shared in [false, true, false] {
+            controller.writeInternal("example", shareable: shared)
+            XCTAssertEqual(board.string(forType: .string), "example")
+            XCTAssertEqual(board.string(forType: .init("app.clipkyu.internal-write")), "1")
+            XCTAssertFalse(controller.hasUnobservedChange)
+        }
+    }
+
     func testRemoteCopyIsIgnoredUntilNextLocalCopy() {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

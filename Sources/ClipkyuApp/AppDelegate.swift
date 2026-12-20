@@ -37,16 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var startupNotice: String?
 
     override init() {
-        let files = ClipboardFileStore(url: ClipboardFileStore.defaultURL())
+        let files = ClipboardFileStore(directory: ClipboardFileStore.defaultDirectory, makeCipher: HistoryKey.cipher)
         fileStore = files
-        switch files.load() {
-        case .loaded(let loaded), .createdNew(let loaded):
-            store = loaded
-            startupNotice = nil
-        case .resetAfterCorruptFile(let loaded, _):
-            store = loaded
-            startupNotice = "保存データが壊れていたため、退避して空の状態で起動しました。"
-        }
+        store = files.load()
+        startupNotice = files.notices.isEmpty ? nil : files.notices.joined(separator: "\n")
         super.init()
     }
 
@@ -55,6 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             pasteboard.writeInternal(staged.text)
         }
         persist()
+        if !saveFailed && startupNotice == nil {
+            do {
+                try fileStore.discardLegacyFiles()
+            } catch {
+                startupNotice = "旧形式の平文ファイルを削除できませんでした。保存先を確認してください。"
+            }
+        }
 
         hotkeys.settings = store.shortcuts
         hotkeys.onShortcut = { [weak self] action in
@@ -201,14 +202,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func selectSnippet(_ id: UUID) {
         pollPasteboard()
         guard let snippet = store.snippet(id: id) else { return }
-        pasteChosenText(snippet.text)
+        pasteChosenText(snippet.text, shareable: true)
     }
 
     /// Puts chosen history or snippet text on the pasteboard for the next ⌘V.
     /// The internal marker keeps it out of history and both queues. When a queue
     /// item is staged, that one paste does not pop the queue, even if the text matches.
-    private func pasteChosenText(_ text: String) {
-        pasteboard.writeInternal(text)
+    private func pasteChosenText(_ text: String, shareable: Bool = false) {
+        pasteboard.writeInternal(text, shareable: shareable)
         oneShotOverride = store.chosenPasteSuspendsQueue
     }
 
@@ -233,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         refreshWindow()
     }
 
-    /// Applies a snippet mutation, writes `store.json`, and refreshes the UI.
+    /// Applies a snippet mutation, writes `snippets.json`, and refreshes the UI.
     /// Returns the mutation result together with whether the file write succeeded.
     private func changeSnippets<Result>(_ change: (inout ClipboardStore) -> Result) -> (Result, wrote: Bool) {
         let result = change(&store)
