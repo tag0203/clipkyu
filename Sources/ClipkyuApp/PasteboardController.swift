@@ -42,11 +42,11 @@ final class PasteboardController {
         return snapshot(ignoreRemote: ignoreRemote)
     }
 
-    func writeInternal(_ text: String) {
+    func writeInternal(_ text: String, shareable: Bool = false) {
         let item = NSPasteboardItem()
         _ = item.setString(text, forType: .string)
         _ = item.setString("1", forType: markerType)
-        pasteboard.clearContents()
+        pasteboard.prepareForNewContents(with: shareable ? [] : .currentHostOnly)
         _ = pasteboard.writeObjects([item])
         lastChangeCount = pasteboard.changeCount
     }

@@ -16,5 +16,6 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Clipkyu.app"
 ./Scripts/package-app.sh "$stage" "${CLIPKYU_SIGN_IDENTITY:-Apple Development}"
 codesign --verify --strict -R='anchor apple generic and identifier "app.clipkyu.Clipkyu" and certificate leaf[field.1.2.840.113635.100.6.1.12] exists' "$app"
+"$app/Contents/MacOS/Clipkyu" --check-history-key
 swift Scripts/replace-app.swift "$app" "$target"
 open "$target"
