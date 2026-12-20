@@ -13,8 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var shortcutSettingsWindow: NSWindow?
     private var snippetManager: NSWindow?
     private let snippetManagerRouter = SnippetManagerRouter()
-    /// Set only after the user confirms save/discard so `windowShouldClose` can finish closing.
-    private var snippetManagerAllowsClose = false
     private var snippetMenu: NSMenu?
     private var displayedSnippets: [Snippet]?
     private lazy var historyPanel: HistoryPanel = {
@@ -308,10 +306,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 },
                 copy: { [weak self] in self?.selectSnippet($0) }
             ),
-            requestClose: { [weak self, weak manager] in
-                self?.snippetManagerAllowsClose = true
-                manager?.close()
-            }
+            // `close()` skips `windowShouldClose`, so a confirmed save/discard can close directly.
+            requestClose: { [weak manager] in manager?.close() }
         ))
         manager.contentMinSize = NSSize(width: 680, height: 420)
         manager.setContentSize(NSSize(width: 760, height: 480))
@@ -323,10 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === snippetManager else { return true }
-        if snippetManagerAllowsClose || !snippetManagerRouter.isDirty {
-            snippetManagerAllowsClose = false
-            return true
-        }
+        guard snippetManagerRouter.isDirty else { return true }
         snippetManagerRouter.requestCloseConfirmation()
         return false
     }
