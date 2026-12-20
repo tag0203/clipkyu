@@ -1,3 +1,4 @@
+import AppKit
 import ClipkyuCore
 import SwiftUI
 
@@ -7,11 +8,17 @@ enum SnippetSaveOutcome {
     case writeFailed
 }
 
-/// Shared with the AppKit window so close confirmation and menu commands can see the draft.
+enum SnippetManagerConfirmIntent {
+    case close
+    case terminate
+}
+
+/// Shared with the AppKit window so close / quit confirmation and menu commands can see the draft.
 final class SnippetManagerRouter: ObservableObject {
     @Published var newSnippetRequest = 0
-    @Published var closeConfirmationRequest = 0
+    @Published var confirmationRequest = 0
     @Published private(set) var isDirty = false
+    private(set) var confirmationIntent: SnippetManagerConfirmIntent = .close
 
     private var saveDraft: (() -> Bool)?
     private var discardDraft: (() -> Void)?
@@ -29,8 +36,9 @@ final class SnippetManagerRouter: ObservableObject {
     }
 
     /// Asks the SwiftUI view to show the same save/discard/cancel alert used for selection changes.
-    func requestCloseConfirmation() {
-        closeConfirmationRequest += 1
+    func requestConfirmation(for intent: SnippetManagerConfirmIntent) {
+        confirmationIntent = intent
+        confirmationRequest += 1
     }
 
     @discardableResult
@@ -52,10 +60,11 @@ private enum SnippetSelection: Equatable {
     case new
 }
 
-/// After the save/discard alert, either switch selection or close the window.
+/// After the save/discard alert, switch selection, close the window, or finish quitting.
 private enum PendingDecision: Equatable {
     case select(SnippetSelection?)
     case close
+    case terminate
 }
 
 struct SnippetManagerView: View {
@@ -130,8 +139,9 @@ struct SnippetManagerView: View {
             }
         }
         .onChange(of: router.newSnippetRequest) { _ in request(.new) }
-        .onChange(of: router.closeConfirmationRequest) { _ in
-            if isDirty { pending = .close }
+        .onChange(of: router.confirmationRequest) { _ in
+            guard isDirty else { return }
+            pending = router.confirmationIntent == .terminate ? .terminate : .close
         }
         .onChange(of: isDirty) { _ in bindRouter() }
         .onAppear(perform: bindRouter)
@@ -140,13 +150,16 @@ struct SnippetManagerView: View {
             "変更を保存しますか？",
             isPresented: Binding(
                 get: { pending != nil },
-                set: { if !$0 { pending = nil } }
+                set: { if !$0 { cancelPending() } }
             )
         ) {
             Button("保存") {
                 let decision = pending
                 pending = nil
-                guard save() else { return }
+                guard save() else {
+                    cancel(decision)
+                    return
+                }
                 apply(decision)
             }
             .keyboardShortcut(.defaultAction)
@@ -156,7 +169,7 @@ struct SnippetManagerView: View {
                 discardDraft()
                 apply(decision)
             }
-            Button("キャンセル", role: .cancel) { pending = nil }
+            Button("キャンセル", role: .cancel) { cancelPending() }
         } message: {
             Text("保存しないと、編集中の内容は失われます。")
         }
@@ -329,8 +342,22 @@ struct SnippetManagerView: View {
             load(next)
         case .close:
             requestClose()
+        case .terminate:
+            NSApp.reply(toApplicationShouldTerminate: true)
         case nil:
             break
+        }
+    }
+
+    private func cancelPending() {
+        let decision = pending
+        pending = nil
+        cancel(decision)
+    }
+
+    private func cancel(_ decision: PendingDecision?) {
+        if decision == .terminate {
+            NSApp.reply(toApplicationShouldTerminate: false)
         }
     }
 

@@ -87,6 +87,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard snippetManagerRouter.isDirty else { return .terminateNow }
+        if let manager = snippetManager {
+            revealWindow(manager)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        snippetManagerRouter.requestConfirmation(for: .terminate)
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         timer = nil
@@ -320,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === snippetManager else { return true }
         guard snippetManagerRouter.isDirty else { return true }
-        snippetManagerRouter.requestCloseConfirmation()
+        snippetManagerRouter.requestConfirmation(for: .close)
         return false
     }
 
