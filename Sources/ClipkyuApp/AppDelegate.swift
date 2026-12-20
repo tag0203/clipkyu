@@ -3,7 +3,7 @@ import ClipkyuCore
 import SwiftUI
 import os
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private let log = Logger(subsystem: "app.clipkyu.Clipkyu", category: "app")
     private let pasteboard = PasteboardController()
     private let hotkeys = HotkeyMonitor()
@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var shortcutSettingsWindow: NSWindow?
     private var snippetManager: NSWindow?
     private let snippetManagerRouter = SnippetManagerRouter()
+    /// Set only after the user confirms save/discard so `windowShouldClose` can finish closing.
+    private var snippetManagerAllowsClose = false
     private var snippetMenu: NSMenu?
     private var displayedSnippets: [Snippet]?
     private lazy var historyPanel: HistoryPanel = {
@@ -223,12 +225,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         refreshWindow()
     }
 
-    /// Every snippet change is saved and reflected in the window and the 定型文 menu right away.
-    private func changeSnippets<Result>(_ change: (inout ClipboardStore) -> Result) -> Result {
+    /// Applies a snippet mutation, writes `store.json`, and refreshes the UI.
+    /// Returns the mutation result together with whether the file write succeeded.
+    private func changeSnippets<Result>(_ change: (inout ClipboardStore) -> Result) -> (Result, wrote: Bool) {
         let result = change(&store)
         persist()
         refreshWindow()
-        return result
+        return (result, !saveFailed)
+    }
+
+    private func saveSnippet(_ change: (inout ClipboardStore) -> UUID?) -> SnippetSaveOutcome {
+        let before = store
+        guard let id = change(&store) else {
+            store = before
+            return .rejected
+        }
+        persist()
+        if saveFailed {
+            // Keep the draft dirty: roll back the in-memory edit the file never received.
+            store = before
+            refreshWindow()
+            return .writeFailed
+        }
+        refreshWindow()
+        return .saved(id)
     }
 
     @objc private func showSnippetPanel(_ sender: Any?) {
@@ -268,25 +288,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         )
         manager.title = "定型文の管理"
         manager.isReleasedWhenClosed = false
+        manager.delegate = self
         manager.contentViewController = NSHostingController(rootView: SnippetManagerView(
             state: windowState,
             router: snippetManagerRouter,
             startsNew: startsNew,
             actions: SnippetManagerActions(
                 add: { [weak self] title, text in
-                    self?.changeSnippets { $0.addSnippet(title: title, text: text)?.id }
+                    self?.saveSnippet { $0.addSnippet(title: title, text: text)?.id } ?? .writeFailed
                 },
                 update: { [weak self] id, title, text in
-                    self?.changeSnippets { $0.updateSnippet(id: id, title: title, text: text) != nil } ?? false
+                    self?.saveSnippet { $0.updateSnippet(id: id, title: title, text: text)?.id } ?? .writeFailed
                 },
                 delete: { [weak self] id in
-                    self?.changeSnippets { $0.deleteSnippet(id: id) }
+                    _ = self?.changeSnippets { $0.deleteSnippet(id: id) }
                 },
                 move: { [weak self] id, index in
                     _ = self?.changeSnippets { $0.moveSnippet(id: id, to: index) }
                 },
                 copy: { [weak self] in self?.selectSnippet($0) }
-            )
+            ),
+            requestClose: { [weak self, weak manager] in
+                self?.snippetManagerAllowsClose = true
+                manager?.close()
+            }
         ))
         manager.contentMinSize = NSSize(width: 680, height: 420)
         manager.setContentSize(NSSize(width: 760, height: 480))
@@ -294,6 +319,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         snippetManager = manager
         manager.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === snippetManager else { return true }
+        if snippetManagerAllowsClose || !snippetManagerRouter.isDirty {
+            snippetManagerAllowsClose = false
+            return true
+        }
+        snippetManagerRouter.requestCloseConfirmation()
+        return false
     }
 
     private func selectMaxHistory(_ value: Int) {

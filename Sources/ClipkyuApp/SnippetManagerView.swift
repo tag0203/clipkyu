@@ -1,14 +1,47 @@
 import ClipkyuCore
 import SwiftUI
 
-/// Lets the menu ask an open manager window to start a new snippet.
+enum SnippetSaveOutcome {
+    case saved(UUID)
+    case rejected
+    case writeFailed
+}
+
+/// Shared with the AppKit window so close confirmation and menu commands can see the draft.
 final class SnippetManagerRouter: ObservableObject {
     @Published var newSnippetRequest = 0
+    @Published var closeConfirmationRequest = 0
+    @Published private(set) var isDirty = false
+
+    private var saveDraft: (() -> Bool)?
+    private var discardDraft: (() -> Void)?
+
+    func bind(isDirty: Bool, save: @escaping () -> Bool, discard: @escaping () -> Void) {
+        if self.isDirty != isDirty { self.isDirty = isDirty }
+        saveDraft = save
+        discardDraft = discard
+    }
+
+    func unbind() {
+        isDirty = false
+        saveDraft = nil
+        discardDraft = nil
+    }
+
+    /// Asks the SwiftUI view to show the same save/discard/cancel alert used for selection changes.
+    func requestCloseConfirmation() {
+        closeConfirmationRequest += 1
+    }
+
+    @discardableResult
+    func save() -> Bool { saveDraft?() ?? true }
+
+    func discard() { discardDraft?() }
 }
 
 struct SnippetManagerActions {
-    var add: (String, String) -> UUID?
-    var update: (UUID, String, String) -> Bool
+    var add: (String, String) -> SnippetSaveOutcome
+    var update: (UUID, String, String) -> SnippetSaveOutcome
     var delete: (UUID) -> Void
     var move: (UUID, Int) -> Void
     var copy: (UUID) -> Void
@@ -19,22 +52,37 @@ private enum SnippetSelection: Equatable {
     case new
 }
 
+/// After the save/discard alert, either switch selection or close the window.
+private enum PendingDecision: Equatable {
+    case select(SnippetSelection?)
+    case close
+}
+
 struct SnippetManagerView: View {
     @ObservedObject var state: ClipboardWindowState
     @ObservedObject var router: SnippetManagerRouter
     let actions: SnippetManagerActions
+    let requestClose: () -> Void
 
     @State private var selection: SnippetSelection?
     @State private var draftTitle = ""
     @State private var draftText = ""
-    @State private var pendingSelection: SnippetSelection??
+    @State private var pending: PendingDecision?
     @State private var confirmingDelete = false
     @State private var copiedID: UUID?
+    @State private var writeFailed = false
 
-    init(state: ClipboardWindowState, router: SnippetManagerRouter, startsNew: Bool, actions: SnippetManagerActions) {
+    init(
+        state: ClipboardWindowState,
+        router: SnippetManagerRouter,
+        startsNew: Bool,
+        actions: SnippetManagerActions,
+        requestClose: @escaping () -> Void = {}
+    ) {
         self.state = state
         self.router = router
         self.actions = actions
+        self.requestClose = requestClose
         if startsNew {
             _selection = State(initialValue: .new)
         } else if let first = state.snapshot.store.snippets.first {
@@ -82,25 +130,33 @@ struct SnippetManagerView: View {
             }
         }
         .onChange(of: router.newSnippetRequest) { _ in request(.new) }
+        .onChange(of: router.closeConfirmationRequest) { _ in
+            if isDirty { pending = .close }
+        }
+        .onChange(of: isDirty) { _ in bindRouter() }
+        .onAppear(perform: bindRouter)
+        .onDisappear { router.unbind() }
         .alert(
             "変更を保存しますか？",
             isPresented: Binding(
-                get: { pendingSelection != nil },
-                set: { if !$0 { pendingSelection = nil } }
+                get: { pending != nil },
+                set: { if !$0 { pending = nil } }
             )
         ) {
             Button("保存") {
-                let next = pendingSelection
-                pendingSelection = nil
-                if save(), let next { load(next) }
+                let decision = pending
+                pending = nil
+                guard save() else { return }
+                apply(decision)
             }
             .keyboardShortcut(.defaultAction)
             Button("保存しない", role: .destructive) {
-                let next = pendingSelection
-                pendingSelection = nil
-                if let next { load(next) }
+                let decision = pending
+                pending = nil
+                discardDraft()
+                apply(decision)
             }
-            Button("キャンセル", role: .cancel) { pendingSelection = nil }
+            Button("キャンセル", role: .cancel) { pending = nil }
         } message: {
             Text("保存しないと、編集中の内容は失われます。")
         }
@@ -201,6 +257,10 @@ struct SnippetManagerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(alignment: .leading, spacing: 10) {
+                if writeFailed || state.snapshot.saveFailed {
+                    Text("ローカル保存に失敗しました。もう一度保存してください。")
+                        .foregroundStyle(.red)
+                }
                 Text("タイトル（省略できます）")
                     .font(.headline)
                 TextField("メニューに表示する名前", text: $draftTitle)
@@ -250,16 +310,32 @@ struct SnippetManagerView: View {
         return "改行もそのまま保存します。⌘S で保存します。"
     }
 
+    private func bindRouter() {
+        router.bind(isDirty: isDirty, save: { save() }, discard: discardDraft)
+    }
+
     private func request(_ next: SnippetSelection) {
         guard next != selection else { return }
         if isDirty {
-            pendingSelection = .some(next)
+            pending = .select(next)
         } else {
             load(next)
         }
     }
 
+    private func apply(_ decision: PendingDecision?) {
+        switch decision {
+        case let .select(next):
+            load(next)
+        case .close:
+            requestClose()
+        case nil:
+            break
+        }
+    }
+
     private func load(_ next: SnippetSelection?) {
+        writeFailed = false
         selection = next
         switch next {
         case let .existing(id):
@@ -270,20 +346,39 @@ struct SnippetManagerView: View {
             draftTitle = ""
             draftText = ""
         }
+        bindRouter()
+    }
+
+    private func discardDraft() {
+        switch selection {
+        case .new, nil:
+            load(snippets.first.map { .existing($0.id) })
+        case .existing:
+            load(selection)
+        }
     }
 
     @discardableResult
     private func save() -> Bool {
+        writeFailed = false
+        let outcome: SnippetSaveOutcome
         switch selection {
         case .new:
-            guard let id = actions.add(draftTitle, draftText) else { return false }
-            load(.existing(id))
-            return true
+            outcome = actions.add(draftTitle, draftText)
         case let .existing(id):
-            guard actions.update(id, draftTitle, draftText) else { return false }
+            outcome = actions.update(id, draftTitle, draftText)
+        case nil:
+            return false
+        }
+        switch outcome {
+        case let .saved(id):
             load(.existing(id))
             return true
-        case nil:
+        case .rejected:
+            return false
+        case .writeFailed:
+            writeFailed = true
+            bindRouter()
             return false
         }
     }
