@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var startupNotice: String?
 
     override init() {
-        let files = ClipboardFileStore(directory: ClipboardFileStore.defaultDirectory, makeCipher: HistoryKey.cipher)
+        let files = ClipboardFileStore(directory: HistoryKey.historyDirectory, makeCipher: HistoryKey.cipher)
         fileStore = files
         store = files.load()
         startupNotice = files.notices.isEmpty ? nil : files.notices.joined(separator: "\n")
@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             pasteboard.writeInternal(staged.text)
         }
         persist()
-        if !saveFailed && startupNotice == nil {
+        if !HistoryKey.isPublicDistribution && !saveFailed && startupNotice == nil {
             do {
                 try fileStore.discardLegacyFiles()
             } catch {

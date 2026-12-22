@@ -23,7 +23,17 @@ struct HistoryEncryption: HistoryCipher {
 enum HistoryKey {
     private enum Failure: Error { case unavailable, invalidKey, status(OSStatus) }
 
+    static let publicBundleIdentifier = "app.clipkyu.Clipkyu.public"
+    static var isPublicDistribution: Bool { Bundle.main.bundleIdentifier == publicBundleIdentifier }
+
+    static var historyDirectory: URL {
+        let directory = ClipboardFileStore.defaultDirectory
+        guard isPublicDistribution else { return directory }
+        return directory.deletingLastPathComponent().appendingPathComponent("Clipkyu Public", isDirectory: true)
+    }
+
     static func cipher(allowCreation: Bool) throws -> HistoryEncryption {
+        if isPublicDistribution { return try publicCipher(allowCreation: allowCreation) }
         // Never grant an ad-hoc build access to the installed app's login keychain item.
         var code: SecCode?
         var requirement: SecRequirement?
@@ -36,6 +46,50 @@ enum HistoryKey {
         let profiled = FileManager.default.fileExists(atPath: Bundle.main.bundleURL
                 .appendingPathComponent("Contents/embedded.provisionprofile").path)
         return try load(profiled: profiled, allowCreation: allowCreation)
+    }
+
+    /// The public bundle uses its own local keychain item with the system's default
+    /// creator access control. Never read the development key or reset an existing key.
+    static func publicCipher(allowCreation: Bool, keychain supplied: SecKeychain? = nil) throws -> HistoryEncryption {
+        var defaultKeychain = supplied
+        if defaultKeychain == nil {
+            let status = SecKeychainCopyDefault(&defaultKeychain)
+            guard status == errSecSuccess else { throw Failure.status(status) }
+        }
+        guard let keychain = defaultKeychain else { throw Failure.unavailable }
+        let item: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: publicBundleIdentifier + ".history.v1",
+            kSecAttrAccount: "local",
+        ]
+        func read() throws -> Data? {
+            var query = item
+            query[kSecMatchSearchList] = [keychain]
+            query[kSecReturnData] = true
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound { return nil }
+            guard status == errSecSuccess else { throw Failure.status(status) }
+            guard let data = result as? Data else { throw Failure.invalidKey }
+            return data
+        }
+
+        if let bytes = try read() {
+            guard bytes.count == 32 else { throw Failure.invalidKey }
+            return HistoryEncryption(key: SymmetricKey(data: bytes))
+        }
+        guard allowCreation else { throw Failure.status(errSecItemNotFound) }
+        let key = SymmetricKey(size: .bits256)
+        var add = item
+        add[kSecUseKeychain] = keychain
+        add[kSecValueData] = key.withUnsafeBytes { Data($0) }
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            guard let bytes = try read(), bytes.count == 32 else { throw Failure.invalidKey }
+            return HistoryEncryption(key: SymmetricKey(data: bytes))
+        }
+        guard status == errSecSuccess else { throw Failure.status(status) }
+        return HistoryEncryption(key: key)
     }
 
     private static func load(profiled: Bool, allowCreation: Bool) throws -> HistoryEncryption {

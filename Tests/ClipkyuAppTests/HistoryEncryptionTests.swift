@@ -1,9 +1,54 @@
 import ClipkyuCore
 import CryptoKit
+import Security
 import XCTest
 @testable import ClipkyuApp
 
 final class HistoryEncryptionTests: XCTestCase {
+    func testPublicKeychainReopensHistoryAndBothQueues() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pass = UUID().uuidString
+        var created: SecKeychain?
+        let keychainURL = root.appendingPathComponent("fixture.keychain")
+        let status = pass.withCString {
+            SecKeychainCreate(keychainURL.path, UInt32(pass.utf8.count), $0, false, nil, &created)
+        }
+        XCTAssertEqual(status, errSecSuccess)
+        let keychain = try XCTUnwrap(created)
+        defer { SecKeychainDelete(keychain) }
+
+        let open = { (allowCreation: Bool) in
+            try HistoryKey.publicCipher(allowCreation: allowCreation, keychain: keychain)
+        }
+        XCTAssertThrowsError(try open(false))
+        let files = root.appendingPathComponent("history")
+        let first = ClipboardFileStore(directory: files, makeCipher: open)
+        var expected = first.load()
+        XCTAssertTrue(first.notices.isEmpty)
+        for mode in [ClipMode.fifo, .filo] {
+            _ = expected.setMode(mode)
+            _ = expected.ingest(PasteboardSnapshot(text: "fixture secret " + mode.rawValue, types: []))
+        }
+        try first.save(expected)
+
+        let disk = try Data(contentsOf: files.appendingPathComponent("history.enc"))
+        XCTAssertNil(disk.range(of: Data("fixture secret".utf8)))
+        let reopened = ClipboardFileStore(directory: files) { allow in
+            XCTAssertFalse(allow)
+            return try open(allow)
+        }
+        let actual = reopened.load()
+        XCTAssertTrue(reopened.notices.isEmpty)
+        XCTAssertEqual(actual.history, expected.history)
+        XCTAssertEqual(actual.queue(in: .fifo), expected.queue(in: .fifo))
+        XCTAssertEqual(actual.queue(in: .filo), expected.queue(in: .filo))
+        XCTAssertEqual(actual.mode, expected.mode)
+        XCTAssertEqual(actual.stagedID, expected.stagedID)
+    }
+
     func testFreshNonceAndAuthentication() throws {
         let crypto = HistoryEncryption(key: SymmetricKey(size: .bits256))
         let plain = Data("sample clipboard".utf8)

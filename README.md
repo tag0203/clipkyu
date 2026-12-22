@@ -80,7 +80,9 @@ macOS はバンドル ID `app.clipkyu.Clipkyu` とコード署名の要件を使
 
 ## ビルドして起動する
 
-macOS 13 以降と Swift 5.9 以降が必要です。普段使いには、キーチェーンに秘密鍵付きの Apple Development 証明書を用意して、次のコマンドを実行します。
+macOS 13 以降の Apple Silicon / Intel Mac 向けの配布版は [GitHub Releases](https://github.com/tag0203/clipkyu/releases) にあります。ZIP を展開して「アプリケーション」に移動します。GitHub や Apple Account へのログイン、Swift や開発証明書は不要です。配布版はアドホック署名・未公証のため、macOS や組織の端末ポリシーにより起動できない場合があります。[Apple の案内](https://support.apple.com/ja-jp/102445)を確認してください。
+
+ソースからの開発用インストールには Swift 5.9 以降と秘密鍵付きの Apple Development 証明書を用意し、次のコマンドを実行します。
 
 ```bash
 make install
@@ -149,6 +151,8 @@ FIFO のショートカットは通常 → FIFO、FIFO → 通常、LIFO → FIF
 
 ### 鍵の保管
 
+- GitHub Releases の配布版は、ログインキーチェーンの専用項目にランダムな鍵を作り、履歴と FIFO / LIFO キューを暗号化して再起動後に復元します。これは macOS のローカルユーザーのキーチェーンで、クラウドのアカウントは不要です。鍵を保存ファイルに同梱しません。配布版のデータは `~/Library/Application Support/Clipkyu Public` に分離され、開発版の履歴や鍵は読み込みません。別のバイナリへの更新後は、キーチェーンやアクセシビリティの再承認が必要なことがあります。不明なアプリからの鍵へのアクセス要求は許可しないでください。
+
 - 通常の `make install` では Secure Enclave を搭載した Mac と Apple Development 署名が必要です。ログインキーチェーンのアクセス制御で保護した端末固有の鍵表現と相手公開鍵から、P-256 鍵共有と HKDF-SHA256 で履歴鍵を導出します。別アプリからのキーチェーンアクセス要求を許可しないでください。
 - 専用の macOS 開発プロファイルがある場合は、初回から環境変数 `CLIPKYU_PROFILE` にそのパスを指定して `make install` できます。標準の Team ID 接頭辞と `app.clipkyu.Clipkyu` に対応したプロファイルを使います。この場合は Data Protection Keychain のアプリ固有グループにランダム鍵を同期なし・`WhenUnlockedThisDeviceOnly` で保存します。
 - 更新時は同じ署名と鍵の保管方式を維持してください。`make install` はアプリを入れ替える前に鍵を再取得して復号を確認します。鍵の紛失や Mac の変更後は履歴を復元できません。
@@ -158,7 +162,7 @@ FIFO のショートカットは通常 → FIFO、FIFO → 通常、LIFO → FIF
 ## いまの範囲
 
 - Dock とメインウィンドウから起動・操作
-- プレーンテキストの履歴。連続重複は畳む。件数の上限あり。ローカル JSON に残す
+- プレーンテキストの履歴。連続重複は畳む。件数の上限あり。暗号化してローカルに保存する（鍵が利用できる場合）
 - 履歴項目の「コピー」でクリップボードへ戻し、⌘V で貼れる
 - 履歴の個別削除と確認つき全削除。キューと定型文には影響しない
 - 定型文の追加・編集・削除・並べ替え。履歴とは別にローカル JSON へ保存し、定型文メニューかパネルからクリップボードへ戻して ⌘V で貼れる
