@@ -24,6 +24,9 @@ final class HistoryPanel: NSPanel {
         title = heading
         isFloatingPanel = true
         hidesOnDeactivate = false
+        // Ordering a hideable window front unhides the app and restores every window
+        // that was on screen. The chooser must be able to appear while Clipkyu stays hidden.
+        canHide = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         isOpaque = false
         backgroundColor = .clear
