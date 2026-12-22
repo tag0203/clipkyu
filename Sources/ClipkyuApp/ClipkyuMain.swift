@@ -16,7 +16,7 @@ struct ClipkyuMain {
         if CommandLine.arguments.dropFirst().elementsEqual(["--check-history-key"]) {
             // Preflight a signed install without polling the clipboard or rewriting user files.
             do {
-                let url = ClipboardFileStore.defaultDirectory.appendingPathComponent("history.enc")
+                let url = HistoryKey.historyDirectory.appendingPathComponent("history.enc")
                 let bytes: Data?
                 do { bytes = try Data(contentsOf: url) }
                 catch CocoaError.fileReadNoSuchFile { bytes = nil }
