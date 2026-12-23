@@ -27,6 +27,7 @@ struct ClipboardWindow: View {
     let clearHistory: () -> Void
     let clearQueue: () -> Void
     let setClearsQueueOnExit: (Bool, ClipMode) -> Void
+    let setFIFOCopiesSkipHistory: (Bool) -> Void
     let selectMaxHistory: (Int) -> Void
     let requestAccess: () -> Void
     let openShortcutSettings: () -> Void
@@ -328,18 +329,31 @@ struct ClipboardWindow: View {
         .help("キュー設定")
         .popover(isPresented: $showingQueueSettings, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
+                Text("コピーの記録")
+                    .font(.headline)
+                Toggle("FIFO のコピーを履歴に登録しない", isOn: fifoCopiesSkipHistoryBinding)
+                Text("オンにすると、FIFO 中のコピーは FIFO キューだけに入ります。通常モードと LIFO では従来どおり履歴に登録します。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
                 Text("モード切り替え時")
                     .font(.headline)
                 Toggle("FIFO を離れると残りを削除", isOn: clearOnExitBinding(for: .fifo))
                 Toggle("LIFO を離れると残りを削除", isOn: clearOnExitBinding(for: .filo))
             }
             .toggleStyle(.switch)
+            .frame(width: 280, alignment: .leading)
             .padding(16)
         }
     }
 
     private func clearOnExitBinding(for mode: ClipMode) -> Binding<Bool> {
         Binding(get: { store.clearsQueueOnExit(mode) }, set: { setClearsQueueOnExit($0, mode) })
+    }
+
+    private var fifoCopiesSkipHistoryBinding: Binding<Bool> {
+        Binding(get: { store.fifoCopiesSkipHistory }, set: setFIFOCopiesSkipHistory)
     }
 
     private func queueRow(_ item: ClipItem) -> some View {

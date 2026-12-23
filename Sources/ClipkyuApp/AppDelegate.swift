@@ -193,6 +193,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         refreshWindow()
     }
 
+    private func setFIFOCopiesSkipHistory(_ enabled: Bool) {
+        store.fifoCopiesSkipHistory = enabled
+        persist()
+        refreshWindow()
+    }
+
     private func selectHistory(_ id: UUID) {
         pollPasteboard()
         guard let item = store.historyItem(id: id) else { return }
@@ -480,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             setClearsQueueOnExit: { [weak self] enabled, mode in
                 self?.setClearsQueueOnExit(enabled, for: mode)
             },
+            setFIFOCopiesSkipHistory: { [weak self] in self?.setFIFOCopiesSkipHistory($0) },
             selectMaxHistory: { [weak self] in self?.selectMaxHistory($0) },
             requestAccess: { [weak self] in self?.requestAccess() },
             openShortcutSettings: { [weak self] in self?.showShortcutSettings(nil) },
@@ -523,7 +530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         「定型文」メニューの「定型文を追加…」（⌥⌘N）と「定型文の管理…」（⌥⌘S）で登録・編集します。メニューか定型文パネルで選ぶとクリップボードに載るので、⌘V で貼り付けます。履歴やキューとは別に保存されます。
 
         貼り付けキュー
-        FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
+        FIFO は古い順、LIFO は新しい順に、切り替え後のコピーを貼り付けます。キュー設定で「FIFO のコピーを履歴に登録しない」を選ぶと、FIFO 中のコピーは履歴に入りません。ほかのアプリで ⌘V を押すたびにキューを進めるには、アクセシビリティの許可が必要です。
 
         ショートカット
         ⌘, で履歴パネル、FIFO、定型文パネルのキーを設定できます。⌘1 でメインウインドウを再表示できます。

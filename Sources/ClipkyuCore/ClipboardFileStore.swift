@@ -27,6 +27,7 @@ private struct Settings: Codable, Equatable {
     var maxHistory: Int?
     var isAccessibilityGuideDismissed: Bool?
     var ignoreRemoteClipboard: Bool?
+    var fifoCopiesSkipHistory: Bool?
     var shortcuts: ShortcutSettings?
     var clearFIFO: Bool?
     var clearLIFO: Bool?
@@ -52,6 +53,7 @@ private struct Settings: Codable, Equatable {
         maxHistory = store.maxHistory
         isAccessibilityGuideDismissed = store.isAccessibilityGuideDismissed
         ignoreRemoteClipboard = store.ignoreRemoteClipboard
+        fifoCopiesSkipHistory = store.fifoCopiesSkipHistory
         shortcuts = store.shortcuts
         clearFIFO = store.clearsQueueOnExit(.fifo)
         clearLIFO = store.clearsQueueOnExit(.filo)
@@ -152,6 +154,7 @@ public final class ClipboardFileStore {
         )
         store.isAccessibilityGuideDismissed = settings.isAccessibilityGuideDismissed ?? false
         store.ignoreRemoteClipboard = settings.ignoreRemoteClipboard ?? true
+        store.fifoCopiesSkipHistory = settings.fifoCopiesSkipHistory ?? false
         if let shortcuts = settings.shortcuts, shortcuts.isValid { store.shortcuts = shortcuts }
         // The recovery limit is not a user edit. Allow unrelated saves while settings are unreadable.
         if !settingsReadable { lastSettings = Settings(store) }

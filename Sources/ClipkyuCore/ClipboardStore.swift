@@ -12,6 +12,7 @@ struct PasteQueue: Codable, Equatable, Sendable {
 /// - A real user copy is recorded in history (newest first) unless it is empty,
 ///   not text, marked internal, or carries a concealed / transient / auto-generated
 ///   pasteboard type. Consecutive identical history heads collapse into one row.
+///   FIFO can skip history and keep the copy only in the FIFO queue.
 /// - In FIFO or LIFO mode that same copy is also appended to the active queue. Each queue
 ///   keeps duplicates on purpose, so the same text can be pasted twice. Queue
 ///   items are distinct values from history items.
@@ -41,6 +42,9 @@ public struct ClipboardStore: Equatable, Sendable {
     public private(set) var maxHistory: Int
     public var isAccessibilityGuideDismissed = false
     public var ignoreRemoteClipboard = true
+    /// When true, FIFO copies are appended to the FIFO queue and are not inserted into history.
+    /// LIFO and normal mode still record history. Default keeps the traditional FIFO behavior.
+    public var fifoCopiesSkipHistory = false
     public var shortcuts = ShortcutSettings()
     /// Newest first.
     public private(set) var history: [ClipItem]
@@ -139,7 +143,8 @@ public struct ClipboardStore: Equatable, Sendable {
         }
 
         var historyInserted = false
-        if history.first?.text != text {
+        let recordHistory = !(mode == .fifo && fifoCopiesSkipHistory)
+        if recordHistory, history.first?.text != text {
             history.insert(ClipItem(id: UUID(), text: text, createdAt: now), at: 0)
             trimHistory()
             historyInserted = true
