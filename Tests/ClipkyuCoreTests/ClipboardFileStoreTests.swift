@@ -29,6 +29,7 @@ final class ClipboardFileStoreTests: XCTestCase {
         XCTAssertTrue(files.notices.isEmpty)
         store.ignoreRemoteClipboard = false
         store.isAccessibilityGuideDismissed = true
+        store.fifoCopiesSkipHistory = true
         store.shortcuts.history = .chord([.control, .shift], " ")
         store.shortcuts.fifo = .doubleTap(.option)
         store.setClearsQueueOnExit(true, for: .fifo)
@@ -144,6 +145,36 @@ final class ClipboardFileStoreTests: XCTestCase {
             try original.write(to: settingsURL)
             XCTAssertEqual(files.load().history, store.history)
         }
+    }
+
+    func testMissingFIFOSkipHistorySettingKeepsTraditionalRecording() throws {
+        let store = files.load()
+        XCTAssertFalse(store.fifoCopiesSkipHistory)
+        try files.save(store)
+        try Data(#"{"maxHistory":50}"#.utf8).write(to: url("settings.json"))
+        var loaded = files.load()
+        XCTAssertFalse(loaded.fifoCopiesSkipHistory)
+        loaded.setMode(.fifo)
+        _ = loaded.ingest(PasteboardSnapshot(text: "clip", types: []))
+        XCTAssertEqual(loaded.history.map(\.text), ["clip"])
+        XCTAssertEqual(loaded.queue.map(\.text), ["clip"])
+    }
+
+    func testFIFOSkipHistoryRoundTripsAndDoesNotWriteQueuedTextAsHistory() throws {
+        var store = files.load()
+        store.setMode(.fifo)
+        _ = store.ingest(PasteboardSnapshot(text: "already recorded", types: []))
+        store.fifoCopiesSkipHistory = true
+        _ = store.ingest(PasteboardSnapshot(text: "queue only", types: []))
+        try files.save(store)
+
+        let loaded = files.load()
+        XCTAssertTrue(loaded.fifoCopiesSkipHistory)
+        XCTAssertEqual(loaded.history.map(\.text), ["already recorded"])
+        XCTAssertEqual(loaded.queue(in: .fifo).map(\.text), ["already recorded", "queue only"])
+        let settings = try String(contentsOf: url("settings.json"), encoding: .utf8)
+        XCTAssertTrue(settings.contains("fifoCopiesSkipHistory"))
+        XCTAssertFalse(settings.contains("queue only"))
     }
 
     func testSmallerSharedLimitTrimsLoadedHistory() throws {

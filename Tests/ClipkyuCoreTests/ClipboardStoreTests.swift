@@ -403,4 +403,102 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(picked?.text, "A")
         XCTAssertEqual(fixture.store, before)
     }
+
+    func testFIFOSkipHistoryEnqueuesWithoutRecordingHistory() {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.copy("kept")
+        fixture.store.fifoCopiesSkipHistory = true
+        let beforeHistory = fixture.store.history
+        let beforeLIFO = fixture.store.queue(in: .filo)
+
+        let first = fixture.copy("A")
+        let second = fixture.copy("A")
+        let third = fixture.copy("B")
+
+        XCTAssertTrue(first.enqueued)
+        XCTAssertFalse(first.historyInserted)
+        XCTAssertTrue(second.enqueued)
+        XCTAssertFalse(second.historyInserted)
+        XCTAssertTrue(third.enqueued)
+        XCTAssertFalse(third.historyInserted)
+        XCTAssertEqual(fixture.store.queue.map(\.text), ["kept", "A", "A", "B"])
+        XCTAssertEqual(fixture.store.stagedItem()?.text, "kept")
+        XCTAssertEqual(fixture.store.history, beforeHistory)
+        XCTAssertEqual(fixture.store.history.map(\.text), ["kept"])
+        XCTAssertEqual(fixture.store.queue(in: .filo), beforeLIFO)
+        XCTAssertTrue(first.shouldPersist)
+    }
+
+    func testFIFOSkipHistoryDoesNotRerecordQueueAdvances() {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.store.fifoCopiesSkipHistory = true
+        fixture.copy("A")
+        fixture.copy("B")
+        fixture.copy("C")
+        XCTAssertTrue(fixture.store.history.isEmpty)
+
+        XCTAssertEqual(fixture.store.advanceAfterPaste()?.text, "B")
+        let restage = fixture.store.ingest(
+            PasteboardSnapshot(
+                text: "B",
+                types: [ClipboardStore.internalTypeIdentifier, "public.utf8-plain-text"]
+            )
+        )
+        XCTAssertEqual(restage.skip, .internalWrite)
+        XCTAssertEqual(fixture.store.advanceAfterPaste()?.text, "C")
+        XCTAssertNil(fixture.store.advanceAfterPaste())
+        XCTAssertTrue(fixture.store.queue.isEmpty)
+        XCTAssertTrue(fixture.store.history.isEmpty)
+    }
+
+    func testFIFOSkipHistoryLeavesNormalAndLIFOHistoryUnchanged() {
+        var fixture = Fixture(store: ClipboardStore())
+        fixture.store.fifoCopiesSkipHistory = true
+        fixture.copy("Normal")
+        XCTAssertEqual(fixture.store.history.map(\.text), ["Normal"])
+
+        fixture.store.setMode(.filo)
+        fixture.copy("LIFO")
+        XCTAssertEqual(fixture.store.history.map(\.text), ["LIFO", "Normal"])
+        XCTAssertEqual(fixture.store.queue(in: .filo).map(\.text), ["LIFO"])
+
+        fixture.store.setMode(.fifo)
+        fixture.copy("FIFO only")
+        XCTAssertEqual(fixture.store.history.map(\.text), ["LIFO", "Normal"])
+        XCTAssertEqual(fixture.store.queue(in: .fifo).map(\.text), ["FIFO only"])
+        XCTAssertEqual(fixture.store.queue(in: .filo).map(\.text), ["LIFO"])
+    }
+
+    func testTurningFIFOSkipHistoryOffRestoresTraditionalFIFORecording() {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.store.fifoCopiesSkipHistory = true
+        fixture.copy("queued")
+        XCTAssertTrue(fixture.store.history.isEmpty)
+
+        fixture.store.fifoCopiesSkipHistory = false
+        fixture.copy("recorded")
+        XCTAssertEqual(fixture.store.history.map(\.text), ["recorded"])
+        XCTAssertEqual(fixture.store.queue.map(\.text), ["queued", "recorded"])
+    }
+
+    func testTogglingFIFOSkipHistoryDoesNotMutateExistingItems() {
+        var fixture = Fixture(store: ClipboardStore(mode: .fifo))
+        fixture.copy("A")
+        fixture.store.setMode(.filo)
+        fixture.copy("LIFO")
+        fixture.store.setMode(.fifo)
+        let before = fixture.store
+
+        fixture.store.fifoCopiesSkipHistory = true
+        XCTAssertEqual(fixture.store.history, before.history)
+        XCTAssertEqual(fixture.store.queue(in: .fifo), before.queue(in: .fifo))
+        XCTAssertEqual(fixture.store.queue(in: .filo), before.queue(in: .filo))
+        XCTAssertEqual(fixture.store.stagedID, before.stagedID)
+        XCTAssertEqual(fixture.store.mode, before.mode)
+
+        fixture.store.fifoCopiesSkipHistory = false
+        XCTAssertEqual(fixture.store.history, before.history)
+        XCTAssertEqual(fixture.store.queue(in: .fifo), before.queue(in: .fifo))
+        XCTAssertEqual(fixture.store.queue(in: .filo), before.queue(in: .filo))
+    }
 }
